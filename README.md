@@ -2,6 +2,12 @@
 
 The browser app uses the Planet Victory Supabase project `kzugossbfbvbhfurrthx`. Serve the four files `index.html`, `style.css`, `app.js`, and `connection.js` over HTTPS. The key in the browser is publishable. Access requires a signed-in, active staff member. Never use a service role key in the browser.
 
+## Operations upgrade for existing installations
+
+Run only `supabase/migrations/005_operations.sql` in the Planet Victory SQL Editor after 004. This transaction locks the existing records, stores a private backup in `pv_backup_005`, checks that every existing loan and ledger row matches the backup, and returns the original totals, Verified and 19 protected tables. Refresh the app after it succeeds. To revert an unused installation, use `supabase/rollback-operations.sql`; it stops if new workflow records exist. Keep the backup private.
+
+The super admin can add a branch and invite an employee under Staff & Permissions. Copy the 48-hour invitation link and send it to the intended employee. They must use the invited email when setting a password. Existing Supabase logins can be linked separately. The collection sheet sends one request per contribution for approval. The group report and collection sheet download as CSV. M-Pesa entries are manually recorded receipts. Matching compares the group and amount and does not post loan repayments.
+
 ## Local sample and tests
 
 Use Node 24 and run `npm install`, then `npm test`. Run `npm run demo` and open http://127.0.0.1:4173/ for the sample workspace. This server uses an in-memory database and resets on restart. With a fresh demo running, `node tests/browser.mjs` checks the main workflow in Chrome.

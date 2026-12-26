@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {readFileSync} from 'node:fs';
 import {database} from './db.mjs';
 
-const {db,act,approve,client}=await database();
+const {db,act,approve,client,desk,work}=await database();
 await act('saving',{client,amount:4500,source:'shop'});
 await approve();
 await act('loan',{client,item:'Refrigerator',price:10000,weekly:1000});
@@ -26,6 +26,13 @@ createServer(async (req,res)=>{
     if(req.url==='/rest/v1/rpc/pv_view'){
       const {rows}=await db.query('select public.pv_view($1,$2,$3) as data',[selected,search,page_no]);
       res.end(JSON.stringify(rows[0].data));
+    } else if(req.url==='/rest/v1/rpc/pv_desk'){
+      const {section,team_id,term}=JSON.parse(body);
+      res.end(JSON.stringify(await desk(section,team_id,page_no,term)));
+    } else if(req.url==='/rest/v1/rpc/pv_work'){
+      const {operation,data}=JSON.parse(body);
+      await work(operation,data,token);
+      res.end('null');
     } else if(req.url==='/rest/v1/rpc/pv_action'){
       await act(action,payload,token);
       res.end('null');

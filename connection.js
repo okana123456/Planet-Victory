@@ -16,7 +16,11 @@ async function send(path,body,auth=false) {
   if(auth&&!demo) headers.Authorization='Bearer '+session.access_token;
   const response=await fetch((demo?'':host)+path,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
   const data=await response.json().catch(()=>null);
-  if(!response.ok) throw Error(data?.message||data?.msg||'Unable to complete this request.');
+  if(!response.ok) {
+    const error=Error(data?.message||data?.msg||'Unable to complete this request.');
+    error.code=data?.code;
+    throw error;
+  }
   return data;
 }
 export async function signIn(email,password) {
@@ -54,6 +58,15 @@ export async function registerBusiness(data) {
     save(null);
     throw error;
   }
+  return true;
+}
+export async function acceptInvitation(email,password,ticket) {
+  const redirect=encodeURIComponent(location.origin+location.pathname);
+  const result=await send('/auth/v1/signup?redirect_to='+redirect,{
+    email:email.trim().toLowerCase(),password,data:{pv_invitation:ticket}
+  });
+  if(!result?.access_token) return false;
+  save(result);
   return true;
 }
 export async function signOut() {

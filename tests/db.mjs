@@ -37,5 +37,8 @@ export async function database(empty=false) {
   await act('client',{team,name:'Amina Wanjiku',phone:'0700000000',reference:'PV001',received:true});
   const client=(await view()).clients[0].id;
   const approve=async()=>act('approve',{id:(await view()).requests[0].id});
-  return {db,view,act,login,client,approve,team};
+  await db.exec(readFileSync('supabase/migrations/005_operations.sql','utf8'));
+  const desk=(section,group=null,page=0,term='')=>call('select public.pv_desk($1,$2,$3,$4) data',[section,group,page,term]);
+  const work=(operation,data,token=crypto.randomUUID())=>call('select public.pv_work($1,$2,$3) data',[operation,data,token]);
+  return {db,view,act,login,client,approve,team,branch,desk,work};
 }
