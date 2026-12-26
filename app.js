@@ -26,7 +26,7 @@ const same = list => list.map(x=>[x,x]);
 const details = (...parts) => parts.filter(Boolean).map(esc).join(' · ');
 const amount = (name,label) => field(name,label,'number','min="0.01" step="0.01"');
 const select = (name,label,options) => `<label>${label}<select name="${name}" required><option value="">Select</option>${options.map(([id,text])=>`<option value="${esc(id)}">${esc(text)}</option>`).join('')}</select></label>`;
-let state, profile, setup, page='dashboard', query='', offset=0, version=0, busy=false;
+let state, profile, setup, page='dashboard', version=0, busy=false;
 const admin = () => state.staff.role==='admin';
 const can = flag => admin()||Boolean(setup?.can[flag]);
 const branchName = id => esc(state.branches.find(b=>b.id===id)?.name);
@@ -35,20 +35,21 @@ function status(message='',bad=false) {
   $('status').className=bad?'bad':'';
 }
 const operations = [
-  ['Dashboard','dashboard'],['Groups','groups'],['Members','members'],['Collection Sheet','sheet'],
+  ['Dashboard','dashboard'],['Approvals','approvals'],['Groups','groups'],['Members','members'],['Collection Sheet','sheet'],
   ['Savings','savings'],['Repayments','repayments'],['Active Loans','loans'],['Due & Arrears','arrears'],
   ['Loan Calculator','calculator'],['Inventory','inventory',['submit_orders','manage_inventory','manage_suppliers']],['Suppliers','suppliers','manage_suppliers'],
   ['Purchases','purchase','manage_suppliers'],['Orders','orders',['submit_orders','approve_orders']],['Remittances','remittance'],['M-Pesa Payments','mpesa'],
   ['Expenses','expense','view_reports'],['Accounting','accounting','admin'],['Reports','reports','view_reports'],
-  ['Excess & Charges','excess'],['Approvals','approvals']
+  ['Excess & Charges','excess']
 ];
 const administrationPages = [['Staff & Permissions','staff'],['Settings','settings'],['Audit Log','audit']];
 const labels = Object.fromEntries([...operations,...administrationPages].map(([name,id])=>[id,name]));
-let sectionData, sheetGroup='', ledger='excess', sectionPage=0, sectionQuery='', available=true;
+let sectionData, sheetGroup='', waiting=0, profileTab='overview';
 const desk=(section,team_id=null,page_no=0,term='')=>rpc('pv_desk',{section,team_id,page_no,term});
 const officeActions=['match','invite'];
 const accountActions=['branch','staff','import'];
 const forms=['group','client','item','vendor','purchase','expense','remittance','mpesa','settings','order','loan','entry','charge','reverse','allocate','employee'];
+const tableActions=['approve_many','confirm','decline','import_items','restock','delete_item','delete_vendor','delete_expense'];
 const operationNames={client:'member',loan:'order',employee:'staff'};
 const permissions={record_savings:'Record savings',record_repayments:'Record loan repayments',submit_orders:'Submit member orders',approve_orders:'Approve or reject other people\u2019s orders',view_reports:'View expenses and reports',manage_inventory:'Manage inventory',manage_suppliers:'Manage suppliers and purchases'};
 const genders=['Male','Female','Other'], relations=['Spouse','Sibling','Parent','Friend','Colleague','Other'];
@@ -61,74 +62,345 @@ const meetingDate=weekday=>{
   return day.toISOString().slice(0,10);
 };
 const dateLabel=value=>new Date(value).toLocaleDateString('en-KE',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric'});
-const groupName=id=>esc(state.groups.find(g=>g.id===id)?.name);
 function renderNavigation() {
   document.body.classList.add('workspace');
   const links=items=>items.filter(([, ,restricted])=>!restricted||[].concat(restricted).some(can)).map(([name,id])=>
-    `<button data-do="page" data-id="${id}" ${page===id?'aria-current="page"':''}><span class="nav-symbol" aria-hidden="true">${icons[id]}</span>${name}${id==='approvals'?' ('+state.pending+')':''}</button>`).join('');
+    `<button data-do="page" data-id="${id}" ${page===id?'aria-current="page"':''}><span class="nav-symbol" aria-hidden="true">${icons[id]}</span>${name}${id==='approvals'?' ('+waiting+')':''}</button>`).join('');
   $('nav').innerHTML='<div class="nav-title">Operations</div>'+links(operations)+(admin()?'<div class="nav-title">Administration</div>'+links(administrationPages):'');
   $('identity').innerHTML=`<div><strong>${esc(state.business)}</strong><small>${esc(state.staff.name)} · ${roles[state.staff.role]}${demo?' · Sample data':''}</small></div>`+
     btn('reload','Refresh','','plain')+(demo?'':btn('logout','Sign out','','plain'));
 }
 const icons={dashboard:'▦',groups:'♧',members:'◎',sheet:'▤',savings:'◫',repayments:'↗',loans:'▣',arrears:'◷',calculator:'⊞',inventory:'◇',suppliers:'◈',purchase:'↓',orders:'☷',remittance:'⇄',mpesa:'▱',expense:'↙',accounting:'≡',reports:'▥',excess:'±',approvals:'✓',staff:'⚿',settings:'⚙',audit:'◴'};
-async function openSection() {
-  const request=++version;
-  const local={members:clients,groups,approvals,calculator};
-  if(page==='staff') {
-    administration();
-    if(!available) return;
-    try {
-      const invitations=await desk('invitations');
-      if(request===version&&invitations.length) screen.innerHTML+=panel('Pending invitations',invitations.map(i=>
-        line(esc(i.name),esc(i.email)+' · '+roles[i.role]+' · Expires '+dateLabel(i.expires_at),btn('copy','Copy invitation link',i.ticket))).join(''));
-    } catch(error) {
-      if(error.code!=='PGRST202') throw error;
-      available=false;
-      administration();
-    }
-    return;
-  }
-  if(local[page]) return local[page]();
-  const key=page==='excess'?ledger:page;
-  if(page==='sheet'&&!sheetGroup) return collection([]);
-  if(page==='dashboard') dashboard();
-  else screen.innerHTML='<h1>'+labels[page]+'</h1><p class="muted">Loading…</p>';
-  try {
-    const data=await desk(key,page==='sheet'?sheetGroup:null,sectionPage,sectionQuery);
-    if(request!==version) return;
-    available=true;
-    sectionData=data;
-    if(page==='dashboard'||page==='accounting'||page==='reports') dashboard(data);
-    else if(page==='sheet') collection(data);
-    else if(page==='settings') settings(data);
-    else records(data);
-  } catch(error) {
-    if(request!==version) return;
-    if(error.code!=='PGRST202' && !error.message.includes('Could not find the function public.pv_desk')) throw error;
-    available=false;
-    if(page==='dashboard') return;
-    screen.innerHTML=`<h1>${labels[page]}</h1><div class="panel"><p>Run the Planet Victory operations SQL in Supabase to enable this page, then refresh.</p>${btn('page','View members','members')}</div>`;
-  }
+// ---- Tables: every tab shares one layout with filters, totals and Excel export. ----
+const list=(section,f={})=>rpc('pv_list',{section,f});
+const badge=(text,kind='grey')=>`<span class="badge ${kind}">${esc(text)}</span>`;
+const small=text=>text?'<small>'+text+'</small>':'';
+const who=r=>'<strong>'+esc(r.name)+'</strong>'+small(details(r.reference,r.phone));
+const col=(label,cell,kind='')=>({label,cell,kind});
+const cash$=(label,key)=>col(label,r=>money(r[key]||0),'num');
+const table=(columns,rows,empty='No records found.')=>`<table><thead><tr>${columns.map(c=>`<th class="${c.kind}">${c.label}</th>`).join('')}</tr></thead><tbody>${
+  rows.map(r=>'<tr>'+columns.map(c=>`<td class="${c.kind}">${c.cell(r)}</td>`).join('')+'</tr>').join('')||`<tr><td colspan="${columns.length}" class="muted">${empty}</td></tr>`}</tbody></table>`;
+const acts=(...buttons)=>'<div class="actions">'+buttons.filter(Boolean).join('')+'</div>';
+const statusBadge=s=>badge({pending:'Waiting for approval',approved:'Approved',rejected:'Rejected',reversed:'Reversed',confirmed:'Confirmed'}[s]||s,{pending:'amber',approved:'green',confirmed:'green',rejected:'red',reversed:'red'}[s]);
+const periods=[['today','Today'],['yesterday','Yesterday'],['week','Last 7 days'],['month','This month'],['last','Last month'],['quarter','Last 3 months'],['','All time'],['custom','Custom']];
+const filters={};
+const filter=()=>filters[page]??={period:tables[page]&&'period' in tables[page]?tables[page].period||'':'month',status:tables[page]?.tabs?.[0][0]??'',page:0};
+function range(f) {
+  const at=(back,months=0,first=false)=>{const d=new Date(state.today+'T12:00:00Z');if(first)d.setUTCDate(1);d.setUTCMonth(d.getUTCMonth()-months);d.setUTCDate(d.getUTCDate()-back);return d.toISOString().slice(0,10)};
+  return {today:[state.today,state.today],yesterday:[at(1),at(1)],week:[at(6),state.today],month:[at(0,0,true),state.today],last:[at(0,1,true),at(1,0,true)],
+    quarter:[at(0,3),state.today],custom:[f.from,f.to]}[f.period]||['',''];
 }
-function dashboard(data) {
-  const totals=data?.balances||{};
-  const top=cards([['Members',state.count],['Outstanding loans',money(state.outstanding)],['Due to date',money(state.due)],['Pending approvals',state.pending]]);
-  const groupsPanel=panel('Group collections',(data?.groups||[]).map(g=>line(esc(g.name),days[g.weekday-1]+' · '+g.members+' members · '+(g.officer?esc(g.officer)+' · ':'')+money(g.expected)+' expected today',
-    `<div class="actions"><strong>${money(g.due)} due</strong>${btn('collect','Collection Sheet',g.id)}</div>`)).join(''));
-  if(page==='accounting') {
-    screen.innerHTML='<h1>Accounting</h1>'+cards([['Savings balance',money(totals.savings||0)],['Excess credit',money(totals.excess||0)],['Charges received',money(totals.charges||0)],['Repayments posted',money(data.repaid)]])+
-      panel('Business spending',line('Purchases','Stock received',money(data.purchases))+line('Expenses','Operating costs',money(data.expenses)));
+const query$=(f=filter())=>{const [from,to]=range(f);return {from,to,group:f.group,officer:f.officer,status:f.status,search:f.search,page:f.page}};
+const periodBar=f=>`<div class="chips">${periods.map(([id,name])=>`<button type="button" class="${(f.period||'')===id?'on':''}" data-do="period" data-id="${id}">${name}</button>`).join('')}${
+  f.period==='custom'?`<input type="date" id="from" aria-label="From date" value="${esc(f.from)}" max="${state.today}"><input type="date" id="to" aria-label="To date" value="${esc(f.to)}" max="${state.today}">`:''}</div>`;
+const manyBranches=()=>admin()&&state.branches.length>1;
+const branchCol=()=>manyBranches()?[col('Branch',r=>esc(r.branch_name))]:[];
+const margin=r=>r.cost==null||!r.price?'—':Math.round((r.price-r.cost)/r.price*1000)/10+'%';
+const officerCol=col('Officer',r=>r.officer?esc(r.officer):'<span class="warning">Not assigned</span>');
+const lineSales=r=>(r.lines||[]).reduce((sum,l)=>sum+l.quantity*l.price,0);
+const buckets={arrears:['In arrears','red'],today:['Due today','amber'],week:['Due soon','green'],track:['On track','green'],completed:['Paid','grey']};
+const loanColumns=()=>[col('Member',who),col('Group',r=>esc(r.team)),...(state.staff.role==='officer'?[]:[officerCol]),col('Item',r=>esc(r.item)+small(r.legacy_ref?'Imported '+esc(r.legacy_ref):''))];
+const waitingKinds={saving:'Savings',payment:'Loan repayment',loan:'Loan order',charge:'Other charge',remittance:'Remittance'};
+const canDecide=r=>admin()||r.kind==='loan'&&can('approve_orders')&&r.submitted_by!==state.staff.id;
+const tables={
+  approvals:{title:'Approvals',about:()=>admin()?'Everything waiting for your decision, in one place.':'Entries waiting for approval.',period:'',who:'recorder',group:true,size:50,empty:'Nothing is waiting for approval.',
+    tabs:[['all','All'],['saving','Savings'],['payment','Repayments'],['loan','Loan orders'],['charge','Charges'],['remittance','Remittances']],
+    summary:d=>d.total+' waiting · '+money(d.amount),
+    columns:()=>[...(admin()?[col('<input type="checkbox" id="pickall" aria-label="Select all">',r=>['saving','payment','charge'].includes(r.kind)?`<input type="checkbox" data-pick="${r.id}" aria-label="Select ${esc(r.name)}">`:'')]:[]),
+      col('Date',r=>dateLabel(r.day)),col('Type',r=>badge(waitingKinds[r.kind],{loan:'blue',remittance:'amber'}[r.kind]||'green')),
+      col('For',r=>'<strong>'+esc(r.name)+'</strong>'+small(details(r.reference,r.kind==='remittance'?'':r.team))),
+      col('Details',r=>{
+        const d=r.details;
+        if(r.kind==='loan') return esc(d.item)+small(money(d.weekly)+' weekly · '+d.weeks+' weeks · Loan balance '+money(d.opening))+small('Needs '+money(d.required)+' savings · Has <span class="'+(r.savings<d.required?'warning':'credit')+'">'+money(r.savings)+'</span>')+small(esc(d.note||''));
+        if(r.kind==='remittance') return r.expected==null?'':'Expected '+money(r.expected)+' '+(Number(r.amount)===Number(r.expected)?badge('Matches','green'):badge('Differs by '+money(Math.abs(r.amount-r.expected)),'red'))+small(esc(d.note||''));
+        return esc({payment:r.loan_item||'Loan',charge:d.note,saving:{shop:'Shop deposit',mpesa:'M-Pesa'}[d.source]||'Meeting savings'}[r.kind])+(r.kind==='charge'?'':small(esc(d.note||'')));
+      }),
+      cash$('Amount','amount'),col('Submitted by',r=>esc(r.submitted)),
+      col('',r=>!canDecide(r)?badge('Waiting','amber'):r.kind==='remittance'?acts(btn('decline','Reject',r.id),btn('confirm','Confirm received',r.id,'primary')):
+        acts(r.kind==='loan'&&admin()?btn(r.details.items?'order':'loan','Edit',r.id):'',btn('reject','Reject',r.id),btn('approve',r.kind==='loan'?'Issue loan':'Approve',r.id,'primary')))],
+    buttons:()=>admin()?btn('approve_many','Approve selected','','primary'):''},
+  groups:{title:'Groups',about:()=>state.staff.role==='officer'?'Groups assigned to you.':'All groups, by meeting day.',period:null,officer:true,
+    tabs:[['active','Active'],['inactive','Inactive'],['all','All']],summary:d=>d.total+' groups · '+money(d.amount)+' savings',
+    buttons:()=>state.staff.role!=='officer'?btn('group','New group','','primary'):'',
+    columns:()=>[col('#',r=>r.number??''),col('Name',r=>'<strong>'+esc(r.name)+'</strong>'+small(details(r.location))),...branchCol(),col('M-Pesa code',r=>'<code>'+esc(r.code)+'</code>'),col('Meeting day',r=>days[r.weekday-1]+small(r.meeting_time?esc(r.meeting_time.slice(0,5)):'')),
+      ...['chairman','secretary','treasurer'].map(k=>col(k[0].toUpperCase()+k.slice(1),r=>esc(r[k+'_name']||'—')+small(esc(r[k+'_phone']||'')))),
+      col('Officer',r=>r.officer_name?esc(r.officer_name):'<span class="warning">Not assigned</span>'),col('Members',r=>r.members,'num'),cash$('Savings','savings'),
+      col('',r=>acts(btn('group_members','Members',r.id),btn('collect','Collect',r.id),state.staff.role!=='officer'?btn('group','Edit',r.id):''))],
+    sheet:r=>({Number:r.number,Group:r.name,Code:r.code,Day:days[r.weekday-1],Chairman:r.chairman_name,'Chairman phone':r.chairman_phone,Secretary:r.secretary_name,Treasurer:r.treasurer_name,Officer:r.officer_name,Members:r.members,Savings:r.savings})},
+  members:{title:'Members',about:()=>'Search by name, ID number, phone or reference.',period:null,group:true,officer:true,
+    tabs:[['active','Active'],['inactive','Inactive'],['all','All']],summary:d=>d.total+' members · '+money(d.amount)+' savings · '+money(d.balance)+' loans',
+    buttons:()=>state.staff.role!=='assistant'?btn('client','Register member','','primary'):'',
+    columns:()=>[col('Name',who),col('ID number',r=>esc(r.national_id||'—')),col('Group',r=>esc(r.team)),cash$('Savings','savings'),
+      col('Eligibility',r=>badge(r.standing,{Eligible:'green','In arrears':'red'}[r.standing]||'grey')),col('Loan balance',r=>r.balance>0?'<strong>'+money(r.balance)+'</strong>'+small(esc(r.items)):'—','num'),
+      col('',r=>btn('profile','View account',r.id))],
+    sheet:r=>({Name:r.name,Reference:r.reference,ID:r.national_id,Phone:r.phone,Group:r.team,Savings:r.savings,'Loan balance':r.balance,Due:r.due,Status:r.standing})},
+  savings:{title:'Savings Ledger',group:true,who:'recorder',tabs:[['all','All'],['approved','Approved'],['pending','Waiting'],['reversed','Reversed'],['rejected','Rejected']],
+    summary:d=>d.total+' entries · '+money(d.amount)+' approved'+(d.waiting?' · '+money(d.waiting)+' waiting':''),buttons:()=>btn('page','Collection Sheet','sheet')+btn('page','Find member','members'),
+    columns:()=>[col('Date',r=>dateLabel(r.day)),col('Member',who),col('Group',r=>esc(r.team)),cash$('Amount','amount'),col('Source',r=>({shop:'Shop deposit',mpesa:'M-Pesa'}[r.source]||'Meeting')+small(details(r.ref,r.note))),
+      col('Status',r=>statusBadge(r.status)),col('Recorded by',r=>esc(r.recorded_by)),col('',r=>acts(btn('profile','View account',r.client),admin()&&r.status==='approved'?btn('reverse','Reverse',r.id):''))],
+    sheet:r=>({Date:r.day,Member:r.name,Reference:r.reference,Group:r.team,Amount:r.amount,Source:{shop:'Shop deposit',mpesa:'M-Pesa'}[r.source]||'Meeting',Status:r.status,Note:r.note,'Recorded by':r.recorded_by})},
+  loans:{title:'Active Loans',period:'',group:true,officer:true,tabs:[['active','Active'],['completed','Completed'],['all','All']],
+    summary:d=>d.total+' loans · '+money(d.amount)+' balance · '+money(d.due)+' due',
+    columns:()=>[...loanColumns(),col('Loan value',r=>r.price==null?'—':money(r.price),'num'),cash$('Weekly','weekly'),
+      col('Paid',r=>money(r.paid)+`<div class="bar"><i style="width:${Math.min(100,Math.round(r.paid/r.opening*100))}%"></i></div>`,'num'),cash$('Balance','balance'),
+      col('Due',r=>r.due>0?'<strong class="warning">'+money(r.due)+'</strong>':'—','num'),col('Issued',r=>dateLabel(r.issued)),
+      col('',r=>acts(btn('profile','View account',r.client),btn('schedule','Schedule',r.id),r.due>0?btn('letter','Demand letter',r.id):''))],
+    sheet:r=>({Member:r.name,Phone:r.phone,Group:r.team,Officer:r.officer,Item:r.item,'Loan value':r.price,Weekly:r.weekly,Paid:r.paid,Balance:r.balance,Due:r.due,Issued:r.issued,'Next due':r.balance>0?r.next_due:''})},
+  arrears:{title:'Due & Arrears',about:()=>'Missed payments and coming collections.',period:'',periodLabel:'Loan issued',group:true,officer:true,
+    tabs:[['arrears','In arrears'],['today','Due today'],['week','Due next 7 days'],['all','All active']],summary:d=>d.total+' loans · '+money(d.due)+' due · '+money(d.amount)+' balance',
+    buttons:()=>btn('page','Collection Sheet','sheet'),empty:'No loans here.',
+    columns:()=>[...loanColumns(),col('Due now',r=>r.due>0?'<strong class="warning">'+money(r.due)+'</strong>':'—','num'),cash$('Weekly','weekly'),cash$('Balance','balance'),col('Next due',r=>dateLabel(r.next_due)),
+      col('Status',r=>badge(...buckets[r.bucket])),col('',r=>acts(btn('profile','View account',r.client),r.due>0?btn('letter','Demand letter',r.id):''))],
+    sheet:r=>({Member:r.name,Phone:r.phone,Group:r.team,Officer:r.officer,Item:r.item,'Due now':r.due,Weekly:r.weekly,Balance:r.balance,'Next due':r.next_due,Status:buckets[r.bucket][0]})},
+  inventory:{title:'Inventory',about:()=>can('manage_inventory')?'Add items one at a time, or import many from Excel.':'Check what is in stock before placing an order.',period:null,
+    tabs:[['all','All'],['in','In stock'],['low','Low stock'],['out','Out of stock']],
+    summary:d=>d.total+' items · '+d.units+' units · '+money(d.amount)+' at loan price'+(d.cost==null?'':' · '+money(d.cost)+' at cost'),empty:'No items yet. Add one, or import a list from Excel.',
+    buttons:()=>can('manage_inventory')?btn('template','Download template')+btn('import_file','Import from Excel')+btn('item','Add item','','primary'):'',
+    columns:()=>{
+      const manage=can('manage_inventory'),costs=manage||can('manage_suppliers');
+      return [col('Item',r=>'<strong>'+esc(r.name)+'</strong>'),col('Status',r=>r.stock===0?badge('Out of stock','red'):r.stock<=r.reorder_level?badge('Low stock','amber'):badge('In stock','green')),col('Category',r=>esc(r.category||'—')),...branchCol(),col('Qty',r=>r.stock,'num'),...(costs?[col('Cost/unit',r=>r.cost==null?'—':money(r.cost),'num')]:[]),cash$('Loan price/unit','price'),
+        ...(costs?[col('Total cost',r=>r.cost==null?'—':money(r.cost*r.stock),'num'),col('Total loan value',r=>money(r.price*r.stock),'num'),col('Margin',margin,'num')]:[]),
+        ...(manage?[col('',r=>acts(btn('restock','Restock',r.id),btn('item','Edit',r.id),btn('delete_item','Delete',r.id)))]:[])];
+    },
+    sheet:r=>({name:r.name,category:r.category,stock:r.stock,...(r.cost==null?{}:{buying_price:r.cost}),loan_price:r.price,reorder_level:r.reorder_level})},
+  suppliers:{title:'Suppliers',period:null,summary:d=>d.total+' suppliers',buttons:()=>btn('vendor','Add supplier','','primary'),empty:'No suppliers yet.',
+    columns:()=>[col('Name',r=>'<strong>'+esc(r.name)+'</strong>'+small(esc(r.notes||''))),...branchCol(),...[['Contact person','contact_person'],['Phone','phone'],['Email','email'],['Location','location'],['Items supplied','supplies']].map(([l,k])=>col(l,r=>esc(r[k]||'—'))),
+      col('',r=>acts(btn('vendor','Edit',r.id),btn('delete_vendor','Delete',r.id)))],
+    sheet:r=>({Name:r.name,'Contact person':r.contact_person,Phone:r.phone,Email:r.email,Location:r.location,'Items supplied':r.supplies})},
+  purchase:{title:'Purchases',about:()=>'Stock received, its cost and the profit expected at current loan prices.',buttons:()=>btn('purchase','New purchase','','primary'),empty:'No purchases in this period.',
+    cards:d=>[['Purchase cost',money(d.amount)],['Units received',d.units],['Expected sales value',money(d.sales)],['Expected product profit',money(d.sales-d.amount)]],summary:d=>d.total+' purchases',
+    columns:()=>[col('Date',r=>dateLabel(r.on_date)),col('Supplier',r=>esc(r.supplier||'—')),...branchCol(),col('Invoice',r=>esc(r.invoice||'—')),col('Items',r=>esc(r.description)),col('Units',r=>r.quantity,'num'),cash$('Total cost','amount'),
+      col('Expected sales',r=>money(lineSales(r)),'num'),col('Expected profit',r=>money(lineSales(r)-r.amount),'num'),col('Received by',r=>esc(r.recorded_by)),col('',r=>btn('purchase_detail','View',r.id))],
+    sheet:r=>({Date:r.on_date,Supplier:r.supplier,Invoice:r.invoice,Items:r.description,Units:r.quantity,'Total cost':r.amount,'Expected sales':lineSales(r),'Expected profit':lineSales(r)-r.amount,'Received by':r.recorded_by})},
+  orders:{title:'Orders',about:()=>'Orders are approved under Approvals.',group:true,who:'recorder',period:'',tabs:[['pending','Waiting'],['approved','Issued'],['rejected','Rejected'],['all','All']],
+    summary:d=>d.total+' orders · '+money(d.amount),buttons:()=>can('submit_orders')?btn('order','New order','','primary'):'',empty:'No orders here.',
+    columns:()=>[col('Date',r=>dateLabel(r.day)),col('Member',who),col('Group',r=>esc(r.team)),col('Item',r=>esc(r.details.item)+small(esc(r.details.note||''))),col('Qty',r=>(r.details.items||[{quantity:1}]).reduce((n,i)=>n+i.quantity,0),'num'),cash$('Price','amount'),
+      col('Weekly',r=>money(r.details.weekly)+small(r.details.weeks+' weeks'),'num'),col('Status',r=>r.status==='approved'?badge('Issued','green'):statusBadge(r.status)),col('Recorded by',r=>esc(r.recorded_by)),
+      col('',r=>acts(r.status==='pending'&&admin()?btn(r.details.items?'order':'loan','Edit',r.id):'',btn('profile','View account',r.client)))],
+    sheet:r=>({Date:r.day,Member:r.name,Group:r.team,Item:r.details.item,Price:r.amount,Weekly:r.details.weekly,Weeks:r.details.weeks,Status:r.status==='approved'?'issued':r.status,'Recorded by':r.recorded_by})},
+  remittance:{title:'Remittances',about:()=>admin()?'Confirm new remittances under Approvals.':'After the meeting, record the amount the chairman sent to the Paybill. The admin then confirms it.',group:true,who:'recorder',
+    tabs:[['all','All'],['pending','Waiting'],['confirmed','Confirmed'],['rejected','Rejected']],summary:d=>d.total+' remittances · '+money(d.amount),buttons:()=>btn('remittance','Record remittance','','primary'),
+    columns:()=>[col('Meeting date',r=>dateLabel(r.on_date)),col('Group',r=>esc(r.team_name)+small('Code '+esc(r.code))),col('M-Pesa code',r=>'<code>'+esc(r.description)+'</code>'),col('Expected',r=>r.expected==null?'—':money(r.expected),'num'),cash$('Received','amount'),
+      col('Check',r=>r.expected==null?'—':Number(r.expected)===Number(r.amount)?badge('Matches','green'):badge('Differs by '+money(Math.abs(r.amount-r.expected)),'red')),
+      col('Status',r=>statusBadge(r.status)+small(details(r.reason,r.matched_ref&&'Receipt '+r.matched_ref))),col('Recorded by',r=>esc(r.recorded_by)),
+      ...(admin()?[col('',r=>r.status==='confirmed'&&!r.matched_ref?btn('match','Link receipt',r.id):'')]:[])],
+    sheet:r=>({Date:r.on_date,Group:r.team_name,'M-Pesa code':r.description,Expected:r.expected,Received:r.amount,Status:r.status,'Recorded by':r.recorded_by})},
+  mpesa:{title:'M-Pesa Payments',about:()=>'Receipts recorded by hand.',group:true,tabs:[['all','All'],['open','Not yet used'],['used','Used']],summary:d=>d.total+' receipts · '+money(d.amount),
+    buttons:()=>admin()?btn('mpesa','Record payment','','primary'):'',
+    columns:()=>[col('Date',r=>dateLabel(r.on_date)),col('Receipt',r=>'<code>'+esc(r.ref)+'</code>'+small(esc(r.notes||''))),col('Group',r=>esc(r.team_name)+small('Code '+esc(r.code))),cash$('Amount','amount'),
+      col('Used for',r=>r.allocated_name?'Member · '+esc(r.allocated_name):r.matched_ref?'Remittance · '+esc(r.matched_ref):badge('Not yet used','amber')),col('Recorded by',r=>esc(r.recorded_by)),
+      ...(admin()?[col('',r=>!r.allocated_name&&!r.matched_ref?btn('allocate','Post to member',r.id):'')]:[])],
+    sheet:r=>({Date:r.on_date,Receipt:r.ref,Group:r.team_name,Amount:r.amount,'Used for':r.allocated_name||r.matched_ref||'','Recorded by':r.recorded_by})},
+  expense:{title:'Expenses',who:'recorder',tabs:[['all','All'],...expenseCategories.map(c=>[c,c])],summary:d=>d.total+' expenses · Total '+money(d.amount),buttons:()=>admin()?btn('expense','Record expense','','primary'):'',empty:'No expenses in this period.',
+    columns:()=>[col('Date',r=>dateLabel(r.on_date)),col('Category',r=>badge(r.category||'Other','blue')),col('Description',r=>esc(r.description)),...branchCol(),cash$('Amount','amount'),col('Recorded by',r=>esc(r.recorded_by)),
+      ...(admin()?[col('',r=>acts(btn('expense','Edit',r.id),btn('delete_expense','Delete',r.id)))]:[])],
+    sheet:r=>({Date:r.on_date,Category:r.category,Description:r.description,Amount:r.amount,'Recorded by':r.recorded_by})},
+  excess:{title:'Excess & Charges',group:true,officer:true,section:f=>f.status,tabs:[['excess','Excess credit'],['charges','Charges']],summary:d=>d.total+' entries · '+money(d.amount),
+    columns:()=>[col('Date',r=>dateLabel(r.day)),col('Member',who),col('Group',r=>esc(r.team)),col('Description',r=>esc(r.note)),cash$('Amount','amount'),col('Recorded by',r=>esc(r.recorded_by||'System')),col('',r=>btn('profile','View account',r.client))],
+    sheet:r=>({Date:r.day,Member:r.name,Group:r.team,Description:r.note,Amount:r.amount,'Recorded by':r.recorded_by})},
+  audit:{title:'Audit Log',who:'recorder',summary:d=>d.total+' actions',
+    columns:()=>[col('When',r=>new Date(r.created_at).toLocaleString('en-KE',{timeZone:'Africa/Nairobi',day:'numeric',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'})),col('Who',r=>esc(r.name)),col('Action',r=>'<code>'+esc(r.action.replaceAll('_',' '))+'</code>'),col('Details',r=>esc(r.detail))],
+    sheet:r=>({When:r.created_at,Who:r.name,Action:r.action,Details:r.detail})}
+};
+tables.repayments={...tables.savings,title:'Repayments Register',
+  columns:()=>[col('Date',r=>dateLabel(r.day)),col('Member',who),col('Group',r=>esc(r.team)),col('Loan',r=>esc(r.item||'—')+small(details(r.ref,r.note))),cash$('Amount','amount'),col('Status',r=>statusBadge(r.status)),col('Recorded by',r=>esc(r.recorded_by)),
+    col('',r=>acts(btn('profile','View account',r.client),admin()&&r.status==='approved'?btn('reverse','Reverse',r.id):''))],
+  sheet:r=>({Date:r.day,Member:r.name,Reference:r.reference,Group:r.team,Loan:r.item,Amount:r.amount,Status:r.status,Note:r.note,'Recorded by':r.recorded_by})};
+const choices$=(id,label,options,value)=>`<select id="${id}" aria-label="${label}"><option value="">${label}</option>${options.map(([v,t])=>`<option value="${esc(v)}" ${v===value?'selected':''}>${esc(t)}</option>`).join('')}</select>`;
+async function tablePage() {
+  const spec=tables[page], f=filter();
+  const people=spec.who?(admin()?state.employees:[]).map(p=>[p.id,p.name]):spec.officer&&state.staff.role!=='officer'?setup.officers.map(o=>[o.id,o.name]):[];
+  screen.innerHTML=`<div class="row"><div><h1>${spec.title}</h1><small>${spec.about?.()||''}</small></div><div class="actions">${spec.buttons?.()||''}${spec.sheet?btn('download','Export to Excel'):''}</div></div>
+    ${spec.tabs?`<div class="tabs" role="tablist">${spec.tabs.map(([id,name])=>`<button type="button" role="tab" aria-selected="${f.status===id}" data-do="tab" data-id="${esc(id)}">${esc(name)}<span data-count="${esc(id)}"></span></button>`).join('')}</div>`:''}
+    ${spec.period===null||page==='approvals'?'':(spec.periodLabel?'<small>'+spec.periodLabel+'</small>':'')+periodBar(f)}
+    <div class="chips"><input id="search" type="search" placeholder="Search" aria-label="Search ${spec.title}" value="${esc(f.search)}">${spec.group?choices$('bygroup','All groups',state.groups.map(g=>[g.id,g.name]),f.group):''}${people.length?choices$('byperson',spec.who?'Recorded by anyone':'All officers',people,f.officer):''}</div>
+    <p id="summary" class="muted"></p><div id="cards"></div><div class="table-wrap" id="table"><p class="muted">Loading…</p></div><div class="actions" id="pager"></div>`;
+  let timer;
+  const change=(key,value)=>{f[key]=value;f.page=0;loadTable().catch(showError)};
+  $('search').oninput=e=>{clearTimeout(timer);const value=e.target.value;timer=setTimeout(()=>change('search',value),250)};
+  for(const [id,key] of [['bygroup','group'],['byperson','officer'],['from','from'],['to','to']]) if($(id)) $(id).onchange=e=>change(key,e.target.value);
+  await loadTable();
+}
+async function loadTable() {
+  const spec=tables[page], f=filter(), request=++version;
+  const data=await list(spec.section?.(f)||page,query$(f));
+  if(request!==version||!$('table')) return;
+  sectionData=data.rows;
+  $('table').innerHTML=table(spec.columns(),data.rows,spec.empty);
+  $('summary').textContent=spec.summary(data);
+  $('cards').innerHTML=spec.cards?cards(spec.cards(data)):'';
+  const all=Object.values(data.counts||{}).reduce((a,b)=>a+b,0)-(data.counts?.completed||0);
+  document.querySelectorAll('[data-count]').forEach(e=>{if(data.counts&&page!=='loans') e.textContent=' ('+(e.dataset.count==='all'?all:data.counts[e.dataset.count]||0)+')'});
+  const size=spec.size||25, last=Math.ceil(data.total/size);
+  $('pager').innerHTML=last>1?(f.page?btn('pageto','Previous',f.page-1):'')+`<small>Page ${f.page+1} of ${last}</small>`+(f.page+1<last?btn('pageto','Next',f.page+1):''):'';
+  if($('pickall')) $('pickall').onchange=e=>document.querySelectorAll('[data-pick]').forEach(b=>b.checked=e.target.checked);
+}
+// ---- Excel ----
+let excel;
+const withExcel=()=>excel??=new Promise((resolve,reject)=>{
+  const script=document.createElement('script');
+  Object.assign(script,{src:'https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js',integrity:'sha384-vtjasyidUo0kW94K5MXDXntzOJpQgBKXmE7e2Ga4LG0skTTLeBi97eFAXsqewJjw',crossOrigin:'anonymous'});
+  script.onload=()=>resolve(window.XLSX);
+  script.onerror=()=>{excel=null;reject(Error('Excel could not load. Check your internet connection and try again.'))};
+  document.head.append(script);
+});
+async function toExcel(name,rows) {
+  if(!rows.length) return status('There is nothing to export.',true);
+  const X=await withExcel(), sheet=X.utils.json_to_sheet(rows), book=X.utils.book_new();
+  sheet['!cols']=Object.keys(rows[0]).map(k=>({wch:Math.min(40,Math.max(k.length,...rows.slice(0,200).map(r=>String(r[k]??'').length))+2)}));
+  X.utils.book_append_sheet(book,sheet,name.slice(0,31));
+  X.writeFile(book,name.replaceAll(' ','-').toLowerCase()+'-'+state.today+'.xlsx');
+}
+const exportTable=async(key,f)=>{
+  const data=await list(tables[key].section?.(f)||key,{...query$(f),all:true});
+  await toExcel(tables[key].title.replace('&','and'),data.rows.map(tables[key].sheet));
+  if(data.total>data.rows.length) status('Only the first '+data.rows.length+' rows were exported. Choose a shorter period for the rest.',true);
+};
+const itemTemplate=()=>withExcel().then(X=>{
+  const sheet=X.utils.json_to_sheet([{name:'Example Sofa Set',category:'Furniture',stock:10,buying_price:15000,loan_price:18000,reorder_level:3},{name:'Example Blanket',category:'Bedding',stock:50,buying_price:800,loan_price:1000,reorder_level:10}]);
+  sheet['!cols']=[30,16,10,16,16,14].map(wch=>({wch}));
+  const book=X.utils.book_new();
+  X.utils.book_append_sheet(book,sheet,'Inventory');
+  X.writeFile(book,'Planet-Victory-inventory-template.xlsx');
+  status('Template downloaded. Replace the two example rows with your items, save, then choose Import from Excel.');
+});
+function readItems(rows) {
+  const find=(row,...names)=>{
+    const keys=Object.keys(row).map(k=>[k,k.toLowerCase().replace(/[^a-z]/g,'')]);
+    for(const name of names) {const hit=keys.find(([,k])=>k===name)||keys.find(([,k])=>k.includes(name));if(hit) return String(row[hit[0]]??'').trim()}
+    return '';
+  };
+  const number=text=>{const n=Number(text.replace(/ksh|kes|,|\s/gi,''));return text===''?'':Number.isFinite(n)&&n>=0?n:null};
+  return rows.map(row=>{
+    const cost=number(find(row,'buyingprice','costperunit','buying','cost')), price=number(find(row,'loanpriceperunit','loanprice','sellingprice','selling','loan'));
+    const stock=number(find(row,'stock','qty','quantity','units')), level=number(find(row,'reorderlevel','reorder','minimum'));
+    const item={name:find(row,'name','itemname','item','asset','product','description'),category:find(row,'category','type')||'Other',stock:String(stock||0),cost:cost===''||cost===null?'':cost.toFixed(2),price:price?price.toFixed(2):'',reorder_level:String(level===''||level===null?5:level)};
+    const problem=!price?'Loan price is missing':cost===null?'Check the buying price':stock===null||!Number.isInteger(Number(item.stock))?'Check the quantity':!Number.isInteger(Number(item.reorder_level))?'Check the reorder level':'';
+    return {item,problem};
+  }).filter(r=>r.item.name);
+}
+function importItems() {
+  const input=document.createElement('input');
+  Object.assign(input,{type:'file',accept:'.xlsx,.xls,.csv',id:'item-file',hidden:true});
+  document.body.append(input);
+  input.oncancel=()=>input.remove();
+  input.onchange=async()=>{
+    const file=input.files[0];
+    input.remove();
+    try {
+      const X=await withExcel(), book=X.read(await file.arrayBuffer(),{type:'array'});
+      const rows=readItems(X.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{defval:''}));
+      if(!rows.length) throw Error('No items found. The file needs a "name" column. Use the template.');
+      if(rows.length>1000) throw Error('Import up to 1,000 items at a time.');
+      const good=rows.filter(r=>!r.problem);
+      show('import_items','','Import '+good.length+' items',branchField()+(good.length<rows.length?`<p class="warning">${rows.length-good.length} rows need correcting and will be left out.</p>`:'')+
+        '<p class="muted">Items already in the branch are skipped, so nothing is entered twice.</p><div class="table-wrap short">'+table([col('Item',r=>esc(r.item.name)+(r.problem?small('<span class="warning">'+r.problem+'</span>'):'')),col('Category',r=>esc(r.item.category)),col('Qty',r=>esc(r.item.stock),'num'),
+          col('Cost',r=>r.item.cost?money(r.item.cost):'—','num'),col('Loan price',r=>r.item.price?money(r.item.price):'—','num')],rows)+'</div>','Import '+good.length+' items');
+      $('submit').disabled=!good.length;
+      collect=data=>{data.rows=good.map(r=>r.item)};
+    } catch(error) {showError(error)}
+  };
+  input.click();
+}
+// ---- Pages that are not a single table ----
+async function openSection() {
+  if(tables[page]) return tablePage();
+  if(page==='calculator') return calculator();
+  if(page==='reports') return reports();
+  if(page==='staff') return administration();
+  const request=++version;
+  if(page==='sheet') {
+    if(!sheetGroup) return collection([]);
+    const data=await desk('sheet',sheetGroup);
+    if(request===version) {sectionData=data;collection(data)}
     return;
   }
-  if(page==='reports') {
-    screen.innerHTML='<div class="row"><h1>Reports</h1>'+btn('export','Download group report')+'</div>'+top+groupsPanel;
+  if(page==='settings') {
+    const data=await desk('settings');
+    if(request===version) settings(data);
     return;
   }
+  const f=filter();
+  const recent=page==='dashboard'?await Promise.all([list('savings',{...query$(f),page:0}),list('arrears',{status:'arrears'})]):[];
+  const data=await list(page,query$(f));
+  if(request!==version) return;
+  page==='dashboard'?dashboard(data,...recent):accounting(data);
+  for(const id of ['from','to']) if($(id)) $(id).onchange=e=>{f[id]=e.target.value;openSection().catch(showError)};
+}
+const block=(title,body,action='')=>`<section class="panel"><div class="row"><h2>${title}</h2>${action}</div><div class="table-wrap">${body}</div></section>`;
+function dashboard(data,savings,arrears) {
   screen.innerHTML=`<div class="row"><div><h1>Dashboard</h1><small>${dateLabel(state.today)} · ${esc(state.business)}</small></div>
-    <div class="actions">${btn('page','Members','members')}${btn('page','Pending approvals','approvals','primary')}</div></div>${top}
-    <div class="actions">${btn('page','Active Loans','loans')}${btn('page','Due & Arrears','arrears')}${btn('page','Collection Sheet','sheet')}</div>`+
-    (data?groupsPanel:panel('Meeting days',state.groups.map(g=>line(esc(g.name),branchName(g.branch),days[g.weekday-1])).join('')));
-  if(admin()&&!state.branches.length) screen.innerHTML+=panel('Set up your first branch',btn('branch','New branch'));
+    <div class="actions">${btn('page','Collection Sheet','sheet')}${btn('page','Approvals ('+waiting+')','approvals','primary')}</div></div>${periodBar(filter())}`+
+    cards([['Savings collected',money(data.saved)],['Repayments received',money(data.repaid)],['Expected today',money(data.expected)+small(data.expected_loans+' loans')],['Waiting for approval',waiting],
+      ['Savings balance',money(data.savings_balance)],['Active loans outstanding',money(data.outstanding)+small(data.active+' loans')],['Due to date',money(data.due)],['Members',data.members+small(data.groups+' groups')],
+      ...(admin()?[['Inventory value',money(data.stock_value)+small(data.stock_items+' items')],['Loans issued',data.issued+small(money(data.issued_value))]]:[])])+
+    (admin()&&!state.branches.length?panel('Set up your first branch',btn('branch','New branch')):'')+
+    block('In arrears ('+arrears.total+')',table([col('Member',who),col('Group',r=>esc(r.team)),col('Item',r=>esc(r.item)),cash$('Due','due'),col('Next due',r=>dateLabel(r.next_due)),col('',r=>btn('profile','View account',r.client))],arrears.rows.slice(0,8),'All loans are on track.'),btn('page','View all','arrears'))+
+    block('Recent savings',table([col('Date',r=>dateLabel(r.day)),col('Member',who),col('Group',r=>esc(r.team)),cash$('Amount','amount'),col('Status',r=>statusBadge(r.status))],savings.rows.slice(0,8),'No savings in this period.'),btn('page','View all','savings'))+
+    (data.officers?.length?block('Loan officers',table([col('Officer',r=>'<strong>'+esc(r.name)+'</strong>'+small(r.groups+' groups')),col('Active loans',r=>r.loans,'num'),cash$('Outstanding','outstanding'),cash$('Due','due'),cash$('Expected today','expected'),cash$('Savings collected','saved'),cash$('Repayments','repaid')],data.officers)):'');
+}
+function accounting(data) {
+  const money$=(label,n,note='')=>line(label,note,'<strong>'+money(n)+'</strong>');
+  const income=data.saved+data.repaid+data.registration+data.charges, spent=data.purchases+data.expenses;
+  screen.innerHTML='<div class="row"><h1>Accounting</h1>'+btn('download','Export to Excel')+'</div>'+periodBar(filter())+
+    cards([['Money in',money(income)],['Money out',money(spent)],['Net cash movement',money(income-spent)],['Loans issued',money(data.issued_value)+small(data.issued+' loans')]])+'<div class="pair top">'+
+    panel('Money in',money$('Savings received',data.saved)+money$('Loan repayments',data.repaid)+money$('Registration fees',data.registration)+money$('Other charges',data.charges))+
+    panel('Money out',money$('Stock purchased',data.purchases)+money$('Operating expenses',data.expenses))+
+    panel('Loans issued',money$('Item value',data.issued_value)+money$('Interest expected',data.issued_interest)+money$('Deposits taken',data.deposits,'From member savings')+money$('Processing fees',data.fees,'From member savings')+money$('Cost of stock issued',data.goods_cost,'At current buying prices'))+
+    panel('Position today',money$('Loans outstanding',data.outstanding)+money$('Member savings held',data.savings_balance)+money$('Excess credit held',data.excess_balance)+money$('Inventory at cost',data.stock_cost)+money$('Inventory at loan price',data.stock_value)+
+      money$('Remittances confirmed',data.remitted,'In this period')+money$('Remittances waiting',data.remit_waiting,'In this period'))+'</div>'+
+    block('Collections by group',table([col('Group',r=>'<strong>'+esc(r.name)+'</strong>'),cash$('Savings','savings'),cash$('Repayments','repayments'),cash$('Total','total')],data.by_group,'No collections in this period.'));
+  sectionData=[['Savings received',data.saved],['Loan repayments',data.repaid],['Registration fees',data.registration],['Other charges',data.charges],['Total money in',income],['Stock purchased',data.purchases],['Operating expenses',data.expenses],['Total money out',spent],['Net cash movement',income-spent],
+    ['Loans issued',data.issued_value],['Interest expected',data.issued_interest],['Deposits taken from savings',data.deposits],['Processing fees from savings',data.fees],['Loans outstanding today',data.outstanding],['Member savings held today',data.savings_balance],['Inventory at cost',data.stock_cost]].map(([Item,Amount])=>({Item,Amount}));
+}
+const reportKinds=[['savings','Savings entries across groups and members'],['repayments','Every loan repayment recorded'],['loans','Balances, payments and amounts due'],['members','Members with contacts, savings and loans'],['groups','Officials, members and savings by group'],['inventory','Stock quantities, cost and loan values'],['orders','Every order and its status']];
+const reportFilter=key=>({period:'',status:['members','loans','groups','inventory','orders'].includes(key)?'all':''});
+function reports() {
+  const allowed=reportKinds.filter(([key])=>!['orders','inventory'].includes(key)||can('submit_orders')||can('approve_orders')&&key==='orders'||can('manage_inventory')&&key==='inventory');
+  screen.innerHTML='<h1>Reports</h1><small>Preview or export all records.</small><div class="tiles">'+allowed.map(([key,about])=>`<section class="panel"><h2>${tables[key].title.replace('Active Loans','Loans')}</h2><p class="muted">${about}</p><div class="actions">${btn('report_preview','Preview',key)}${btn('report_export','Export to Excel',key,'primary')}</div></section>`).join('')+'</div>';
+}
+async function previewReport(key) {
+  const data=await list(key,query$(reportFilter(key))), rows=data.rows.map(tables[key].sheet);
+  view(tables[key].title,rows.length?`<p class="muted">${data.total} records. Showing the first ${rows.length}.</p><div class="table-wrap">${table(Object.keys(rows[0]).map(k=>col(esc(k),r=>esc(r[k]??''))),rows)}</div>`:'<p>No records yet.</p>');
+}
+async function administration() {
+  const request=++version;
+  const [people,invitations]=await Promise.all([list('staff'),desk('invitations')]);
+  if(request!==version) return;
+  screen.innerHTML='<div class="row"><h1>Staff & Permissions</h1><div class="actions">'+btn('staff','Link existing login')+btn('invite','Add employee','','primary')+'</div></div>'+
+    block('Staff',table([col('Name',r=>'<strong>'+esc(r.name)+'</strong>'+small(esc(r.phone||''))),col('Email',r=>esc(r.email)),col('Role',r=>badge(roles[r.role],r.role==='admin'?'blue':'grey')),col('Branch',r=>esc(r.branch_name||'All')),col('Groups',r=>r.role==='officer'?r.groups||'<span class="warning">None assigned</span>':'—','num'),
+      col('Status',r=>r.active?badge('Active','green'):badge('Access stopped','red')),col('',r=>btn('employee',r.role==='admin'?'Edit':'Edit and permissions',r.id))],people.rows))+
+    (invitations.length?panel('Pending invitations',invitations.map(i=>line(esc(i.name),esc(i.email)+' · '+roles[i.role]+' · Expires '+dateLabel(i.expires_at),btn('copy','Copy invitation link',i.ticket))).join('')):'')+
+    panel('Branches',state.branches.map(b=>line(esc(b.name),'','')).join('')+btn('branch','New branch'))+panel('Existing loans',btn('import','Import opening balances'));
+}
+function view(title,html) {
+  show('view','',title,html);
+  $('submit').hidden=true;
+}
+function scheduleRows(l) {
+  let left=l.opening, paid=l.opening-l.balance, date=new Date(l.first_due+'T12:00:00Z');
+  const rows=[], add=(day,part)=>{left=Math.round((left-part)*100)/100;const covered=Math.min(part,paid);paid-=covered;rows.push({week:rows.length+1,day,amount:part,left,state:covered>=part-.004?'Paid':covered>0?'Part paid':day<=state.today?'Due':'Coming'})};
+  if(l.opening_arrears>0) add(l.issued,Math.min(left,l.opening_arrears));
+  while(left>0&&rows.length<520) {add(date.toISOString().slice(0,10),Math.min(left,l.weekly));date.setUTCDate(date.getUTCDate()+7)}
+  return rows;
+}
+const showSchedule=l=>view('Schedule · '+esc(l.item),`<p class="quote">${esc(l.name||profile?.client.name)} · ${money(l.weekly)} weekly · ${money(l.balance)} balance</p><div class="table-wrap">`+table([col('Week',r=>r.week,'num'),col('Due',r=>dateLabel(r.day)),cash$('Instalment','amount'),cash$('Balance after','left'),col('Status',r=>badge(r.state,{Paid:'green',Due:'red','Part paid':'amber'}[r.state]))],scheduleRows(l))+'</div>');
+const purchaseDetail=r=>view('Purchase '+esc(r.invoice||''),line('Supplier','',esc(r.supplier||'—'))+line('Date received','',dateLabel(r.on_date))+line('Total cost','',money(r.amount))+line('Expected product profit','At current loan prices',money(lineSales(r)-r.amount))+(r.notes?line('Notes','',esc(r.notes)):'')+
+  '<div class="table-wrap">'+table([col('Item',l=>esc(l.name)+small(l.batch?'Batch '+esc(l.batch):'')),col('Qty',l=>l.quantity,'num'),cash$('Cost/unit','cost'),cash$('Loan price','price'),col('Profit',l=>money((l.price-l.cost)*l.quantity),'num')],r.lines||[])+'</div>');
+function demandLetter(l) {
+  const until=new Date(state.today+'T12:00:00Z');
+  until.setUTCDate(until.getUTCDate()+14);
+  const page$=window.open('','_blank');
+  if(!page$) return status('Allow pop-ups for this site to open the demand letter.',true);
+  const row=(label,value)=>`<tr><th>${label}</th><td>${value}</td></tr>`;
+  page$.document.write(`<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Demand letter · ${esc(l.name)}</title><style>@page{size:A4;margin:18mm}body{font:12pt/1.5 Arial,sans-serif;max-width:720px;margin:24px auto;padding:0 16px;color:#16334d}h1{font-size:18pt;margin:0}h2{text-align:center;font-size:14pt;margin:28px 0}table{width:100%;border-collapse:collapse;margin:16px 0}th,td{border:1px solid #c4d3df;padding:8px;text-align:left}th{width:40%;background:#f3f7fa}button{padding:10px 16px}@media print{button{display:none}}</style></head><body>
+    <button onclick="print()">Print or save as PDF</button><h1>${esc(state.business)}</h1><p>${esc(setup.rules.contact||'')}</p><p>${dateLabel(state.today)}</p>
+    <p><strong>To:</strong> ${esc(l.name)}<br>ID number: ${esc(l.national_id||'Not provided')}<br>Phone: ${esc(l.phone||'')}<br>Group: ${esc(l.team)}</p><h2>14-day demand letter</h2>
+    <p>Our records show that the loan below, issued to you by ${esc(state.business)}, needs your urgent attention.</p>
+    <table>${row('Item',esc(l.item))+row('Date issued',dateLabel(l.issued))+row('Loan balance at issue',money(l.opening))+row('Paid so far',money(l.paid))+row('Amount now due',money(l.due))+row('Total loan balance','<strong>'+money(l.balance)+'</strong>')+row('Loan officer',esc(l.officer||'Not assigned'))}</table>
+    <p>Please pay the amount due, or contact us to agree how you will pay, on or before <strong>${dateLabel(until)}</strong>.</p><p>If you have already paid, please show us your payment confirmation so that we can update your account. If we do not hear from you by this date, we may take further recovery steps under your loan agreement.</p>
+    <p style="margin-top:48px">_____________________________<br>For ${esc(state.business)}</p></body></html>`);
+  page$.document.close();
 }
 function calculator() {
   screen.innerHTML='<h1>Loan Calculator</h1><div class="panel"><div class="pair">'+amount('price','Item price (KSh)')+opt('weeks','Number of weeks','','number','min="1" step="1"')+amount('weekly','Weekly payment (KSh)')+'</div><p class="muted">'+
@@ -142,48 +414,15 @@ function settings(data) {
       line('Registration fee','Once per member',money(data.registration_fee))+line('Minimum meeting saving','Per member',money(data.min_saving))+
       line('Loans','Maximum per member',data.max_loans+' active · '+data.max_weeks+' weeks'));
 }
-function records(data) {
-  const action={inventory:['item','Add item',can('manage_inventory')],suppliers:['vendor','Add supplier',can('manage_suppliers')],purchase:['purchase','Record purchase',can('manage_suppliers')],expense:['expense','Record expense',admin()],remittance:['remittance','Record remittance',true],mpesa:['mpesa','Record payment',admin()],orders:['order','New order',can('submit_orders')]};
-  const category=page==='excess'?ledger:page;
-  const recordButton=action[page]?.[2]?btn(action[page][0],action[page][1],'','primary'):'';
-  const addFromProfile=['savings','repayments','loans','excess'].includes(page)?btn('page','Find member','members'):'';
-  const tabs=page==='excess'?'<div class="actions">'+btn('ledger','Excess','excess')+btn('ledger','Charges','charges')+'</div>':'';
-  const rows=data.slice(0,30).map(row=>{
-    const member=esc(row.name)+' · '+esc(row.reference);
-    const detail=esc(row.team||'')+' · '+dateLabel(row.paid_on||row.on_date||row.created_at);
-    if(page==='loans'||page==='arrears') return line(member,esc(row.team)+' · '+esc(row.item)+' · '+money(row.weekly)+' weekly',
-      `<div class="actions"><div class="value">${money(row.balance)}<br><small class="warning">${money(row.due)} due</small></div>${btn('profile','View account',row.client)}</div>`);
-    if(page==='orders') return line(member,esc(row.details.item)+' · '+money(row.details.price)+' · '+money(row.details.weekly)+' weekly · '+dateLabel(row.details.date||row.created_at)+' · '+esc(row.status)+(row.details.note?'<br>'+esc(row.details.note):''),
-      row.status==='pending'?'<div class="actions">'+(admin()?btn('order','Edit',row.id):'')+btn('page','Review','approvals')+'</div>':btn('profile','View account',row.client));
-    if(['savings','repayments','excess','charges'].includes(category)) return line(member,detail+' · '+esc(row.note),
-      `<div class="actions"><strong>${money(page==='repayments'?-row.amount:row.amount)}</strong>${btn('profile','View account',row.client)}</div>`);
-    if(page==='inventory') return line(esc(row.name),[esc(row.category||''),branchName(row.branch),'Loan price '+money(row.price),row.cost==null?'':'Cost '+money(row.cost)].filter(Boolean).join(' · '),
-      `<div class="actions"><span class="${row.stock<=row.reorder_level?'warning':''}">${row.stock} in stock${row.stock<=row.reorder_level?' · reorder':''}</span>${can('manage_inventory')?btn('item','Edit',row.id):''}</div>`);
-    if(page==='suppliers') return line(esc(row.name),[branchName(row.branch),details(row.contact_person,row.phone,row.email,row.location,row.supplies)].filter(Boolean).join(' · ')+(row.notes?'<br>'+esc(row.notes):''),btn('vendor','Edit',row.id));
-    if(page==='audit') return line(esc(row.action.replaceAll('_',' ')),esc(row.name),dateLabel(row.created_at));
-    const gap=page==='remittance'&&row.expected!=null?row.amount-row.expected:0;
-    const note=[branchName(row.branch),esc(row.team_name||row.supplier||''),dateLabel(row.on_date),esc(row.category||''),row.invoice?'Invoice '+esc(row.invoice):'',row.quantity?row.quantity+' units':'',
-      row.expected!=null&&page==='remittance'?'Expected '+money(row.expected):'',row.matched_ref?'Matched to '+esc(row.matched_ref):'',row.allocated_name?'Posted to '+esc(row.allocated_name):'','By '+esc(row.recorded_by)].filter(Boolean).join(' · ')+
-      (gap?`<br><span class="warning">${money(Math.abs(gap))} ${gap<0?'less':'more'} than expected</span>`:'')+(row.notes?'<br>'+esc(row.notes):'');
-    const open=admin()&&!row.matched_ref&&!row.allocated;
-    return line(esc(row.description),note,`<div class="actions"><strong>${money(row.amount)}</strong>${page==='remittance'&&open?btn('match','Match payment',row.id):''}${page==='mpesa'&&open?btn('allocate','Post to member',row.id):''}${page==='expense'&&admin()?btn('expense','Edit',row.id):''}</div>`);
-  }).join('');
-  screen.innerHTML=`<div class="row"><h1>${labels[page]}</h1><div class="actions">${recordButton}${addFromProfile}</div></div>${tabs}
-    ${page==='mpesa'?'<p class="muted">Manually recorded M-Pesa receipts</p>':''}
-    <div class="panel"><div class="row"><input id="filter" type="search" value="${esc(sectionQuery)}" placeholder="Search" aria-label="Search records">${btn('filter','Search')}</div>
-    <div class="list">${rows||'<p class="muted">No records yet.</p>'}</div>
-    <div class="actions">${sectionPage?btn('back','Previous'):''}${data.length>30?btn('more','Next'):''}</div></div>`;
-  $('filter').onkeydown=e=>{if(e.key==='Enter') document.querySelector('[data-do="filter"]').click()};
-}
 
 function collection(data) {
   const group=state.groups.find(g=>g.id===sheetGroup);
-  const rows=data.map(c=>{
-    const payments=c.loans.map(l=>`<div class="payment-row"><span>${esc(l.item)} · ${money(l.weekly)} weekly<br>${money(l.balance)} balance · ${money(l.due)} due</span>
-      <input type="number" min="0" step=".01" placeholder="0" aria-label="Repayment for ${esc(c.name)} ${esc(l.item)}" data-client="${c.id}" data-loan="${l.id}"></div>`).join('');
-    return `<div class="meeting-row"><div><strong>${esc(c.name)}</strong><br><small>${esc(c.reference)} · ${money(c.savings)} saved</small></div>
-      <div>${payments||'<small>No active loans</small>'}</div><label>Savings<input type="number" min="0" step=".01" placeholder="0" aria-label="Savings for ${esc(c.name)}" data-client="${c.id}"></label></div>`;
-  }).join('');
+  const box=(label,loan,client)=>`<input type="number" inputmode="decimal" min="0" step=".01" placeholder="0" aria-label="${label}" data-client="${client}" ${loan?`data-loan="${loan}"`:''}>`;
+  const sum=(c,k)=>c.loans.reduce((n,l)=>n+l[k],0);
+  const rows=data.length?'<div class="table-wrap">'+table([col('Name',c=>'<strong>'+esc(c.name)+'</strong>'+small(money(c.savings)+' saved')),col('Loan balance',c=>c.loans.length?money(sum(c,'balance')):'—','num'),
+    col('Weekly payment',c=>c.loans.length?money(c.loans.reduce((n,l)=>n+Math.min(l.weekly,l.balance),0)):'—','num'),
+    col('Amount paid',c=>c.loans.map(l=>(c.loans.length>1?small(esc(l.item)):'')+box('Repayment for '+esc(c.name)+' '+esc(l.item),l.id,c.id)).join('')||'<small>No loan</small>','entry'),
+    col('Saving paid',c=>box('Savings for '+esc(c.name),'',c.id),'entry'),col('Amount due',c=>c.loans.length?`<strong class="${sum(c,'due')?'warning':'credit'}">${money(sum(c,'due'))}</strong>`:'—','num')],data)+'</div>':'';
   screen.innerHTML=`<div class="row"><h1>Collection Sheet</h1>${data.length?btn('export','Download sheet'):''}</div>
     <form id="meeting" class="panel"><div class="pair">${select('team','Group',activeGroups().map(g=>[g.id,g.name+' · '+days[g.weekday-1]]))}
     ${must('meeting','Meeting date',group?meetingDate(group.weekday):state.today,'date','max="'+state.today+'"')}</div>
@@ -206,7 +445,7 @@ function collection(data) {
     if(rows.some(r=>r.kind==='saving'&&Number(r.amount)<setup.rules.min_saving)) return status('Minimum meeting saving is '+money(setup.rules.min_saving)+' per member.',true);
     if((new Date(meeting.elements.meeting.value+'T12:00:00Z').getUTCDay()+6)%7+1!==group.weekday) return status('This group meets on '+days[group.weekday-1]+'. Choose a matching date.',true);
     busy=true;
-    const submit=meeting.querySelector('button');
+    const submit=meeting.querySelector('button[type=submit]');
     submit.disabled=true;
     try {
       await rpc('pv_save',{operation:'sheet',data:{team:sheetGroup,meeting:meeting.elements.meeting.value,rows},token});
@@ -218,23 +457,10 @@ function collection(data) {
     finally {busy=false}
   };
 }
-function exportCsv() {
-  const meeting=$('meeting');
-  const rows=page==='reports'?[['Group','Meeting day','Members','Balance','Due','Expected today'],
-    ...sectionData.groups.map(g=>[g.name,days[g.weekday-1],g.members,g.balance,g.due,g.expected])]:
-    [['Group','Date','Member','Reference','Item','Balance','Weekly','Due','Payment','Savings'],
-      ...sectionData.flatMap(c=>(c.loans.length?c.loans:[{}]).map((l,index)=>[
-        state.groups.find(g=>g.id===sheetGroup).name,meeting.elements.meeting.value,c.name,c.reference,l.item,l.balance,l.weekly,l.due,
-        l.id?meeting.querySelector('[data-loan="'+l.id+'"]').value:'',index?'':meeting.querySelector('[data-client="'+c.id+'"]:not([data-loan])').value]))];
-  const csv=rows.map(row=>row.map(value=>{
-    const text=String(value??'');
-    return '"'+(/^[\s]*[=+@-]/.test(text)?"'":'')+text.replaceAll('"','""')+'"';
-  }).join(',')).join('\r\n');
-  const link=document.createElement('a');
-  link.href=URL.createObjectURL(new Blob(['\ufeff',csv],{type:'text/csv'}));
-  link.download=page+'-'+state.today+'.csv';
-  link.click();
-  setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+const number$=text=>text===''?'':Number(text);
+async function exportSheet() {
+  const meeting=$('meeting'), group=state.groups.find(g=>g.id===sheetGroup), entered=(c,l)=>number$(meeting.querySelector(`[data-client="${c.id}"]${l?`[data-loan="${l.id}"]`:':not([data-loan])'}`).value);
+  await toExcel('Collection '+group.name,sectionData.flatMap(c=>(c.loans.length?c.loans:[null]).map((l,i)=>({Group:group.name,Date:meeting.elements.meeting.value,Member:c.name,Reference:c.reference,Item:l?.item||'','Loan balance':l?.balance??'','Weekly payment':l?.weekly??'','Amount due':l?.due??'','Amount paid':l?entered(c,l):'','Saving paid':i?'':entered(c)}))));
 }
 async function matchForm(action,id) {
   const {payments}=await desk('choices');
@@ -247,6 +473,7 @@ function show(action,id,title,html,label='Save') {
   $('title').textContent=title;
   $('fields').innerHTML=html;
   $('submit').textContent=label;
+  $('submit').hidden=$('submit').disabled=false;
   $('error').textContent='';
   form.dataset.action=action;
   form.dataset.id=id;
@@ -257,7 +484,7 @@ function show(action,id,title,html,label='Save') {
   dialog.scrollTop=0;
 }
 // Forms with repeated rows set collect to add those rows to the saved details.
-let collect;
+let collect, lastItem;
 const branchField=value=>admin()?choose('branch','Branch',state.branches.map(b=>[b.id,b.name]),value||(state.branches.length===1?state.branches[0].id:'')):'';
 const dateField=(value,label='Date')=>must('date',label,value||state.today,'date','max="'+state.today+'"');
 const groupOptions=()=>activeGroups().map(g=>[g.id,g.name+(admin()?' · '+state.branches.find(b=>b.id===g.branch)?.name:'')]);
@@ -331,13 +558,18 @@ async function openForm(action,id) {
     show(action,id,id?'Edit item':'Add item',(id?'':branchField())+must('name','Item name',row.name)+
       pair(choose('category','Category',same(itemCategories),row.category),must('stock','Quantity in stock',row.stock??0,'number','min="0" step="1"'))+
       pair(cash('cost','Buying price per unit (KSh)',row.cost),must('price','Loan price per unit (KSh)',row.price,'number','min="0.01" step="0.01"'))+
-      must('reorder_level','Reorder level',row.reorder_level??5,'number','min="0" step="1"')+'<div id="quote" class="quote"></div>');
+      must('reorder_level','Reorder level',row.reorder_level??5,'number','min="0" step="1"')+'<div id="quote" class="quote"></div>'+(id?'':'<button type="submit" class="secondary wide" id="again">Save and add another</button>'));
+    if(!id&&lastItem) {
+      if(form.elements.branch) form.elements.branch.value=lastItem.branch;
+      form.elements.category.value=lastItem.category;
+    }
+    form.elements.name.focus();
     form.oninput=()=>{
       const n=k=>Number(form.elements[k].value||0);
       $('quote').textContent='Stock value at cost '+money(n('stock')*n('cost'))+' · At loan price '+money(n('stock')*n('price'));
     };
     form.oninput();
-    collect=data=>{if(id) data.was=String(row.stock)};
+    collect=data=>{if(id) data.was=String(row.stock); else lastItem=data};
   } else if(action==='vendor') {
     show(action,id,id?'Edit supplier':'Add supplier',(id?'':branchField())+must('name','Supplier name',row.name)+
       pair(opt('contact_person','Contact person',row.contact_person),opt('phone','Phone',row.phone,'tel'))+
@@ -430,7 +662,7 @@ async function openForm(action,id) {
   } else if(action==='charge') {
     show(action,'','Other charge',must('note','Description')+pair(amount('amount','Amount received (KSh)'),dateField()),admin()?'Post to account':'Submit for approval');
   } else if(action==='reverse') {
-    const r=profile.extra.receipts.find(x=>x.id===id);
+    const r=profile?.extra.receipts.find(x=>x.id===id)||{kind:page==='savings'?'saving':'payment',details:{amount:row.amount}};
     show(action,id,'Reverse entry',`<p>This cancels the ${kinds[r.kind].toLowerCase()} of <strong>${money(r.details.amount)}</strong>. Both entries stay in the account history. Then record the correct amount.</p>`+must('reason','Reason'),'Reverse entry');
   } else if(action==='allocate') {
     show(action,id,'Post receipt to member',`<p class="quote">${esc(row.ref)} · ${money(row.amount)} · ${dateLabel(row.on_date)}</p>`+choose('team','Group',groupOptions(),row.team)+choose('client','Member',[])+
@@ -450,10 +682,21 @@ async function openForm(action,id) {
       } catch(error) {$('error').textContent=error.message}
     };
     await load();
+  } else if(action==='confirm') {
+    const {payments}=await desk('choices'), team=row.details.team;
+    const receipts=payments.filter(p=>p.team===team&&Number(p.amount)===Number(row.amount));
+    show(action,id,'Confirm remittance received',line('Group','',esc(row.name))+line('M-Pesa code','',esc(row.reference))+line('Meeting date','',dateLabel(row.day))+line('Expected from the meeting','',row.expected==null?'—':money(row.expected))+line('Amount received','','<strong>'+money(row.amount)+'</strong>')+
+      (receipts.length?choose('payment','Link to M-Pesa receipt (optional)',receipts.map(p=>[p.id,p.ref+' · '+money(p.amount)]),receipts.length===1?receipts[0].id:'',''):'')+'<p class="muted">Check your Paybill statement before confirming.</p>','Confirm received');
+  } else if(action==='decline') {
+    show(action,id,'Reject remittance','<p>The person who recorded it can enter it again correctly.</p>'+must('reason','Reason'),'Reject');
+  } else if(action==='restock') {
+    show(action,id,'Restock · '+esc(row.name),`<p class="quote">${row.stock} in stock now</p>`+must('units','Units to add',1,'number','min="1" step="1"')+'<p class="muted">To record the supplier and cost as well, use Purchases.</p>','Add stock');
+  } else if(['delete_item','delete_vendor','delete_expense'].includes(action)) {
+    show(action,id,'Delete '+esc(row.name||row.description),'<p>This removes it from the list. A record of the deletion stays in the Audit Log.</p>','Delete');
   } else await orderForm(action,id);
 }
 async function orderForm(action,id) {
-  const pending=id?(state.requests.find(r=>r.id===id)||sectionData.find(r=>r.id===id)):null;
+  const pending=id?(sectionData.find(r=>r.id===id)):null;
   const d=pending?.details||{};
   const stock=action==='order'&&!(pending&&!d.items);
   const person=pending?null:profile?.client;
@@ -514,8 +757,6 @@ function inviteLogin(ticket) {
 function login(register=false) {
   document.body.classList.remove('workspace','menu-open');
   page='dashboard';
-  query='';
-  offset=0;
   $('nav').innerHTML=$('identity').innerHTML='';
   const title=register?'Create business':'Staff sign in';
   const details=register?field('business_name','Business name','text','maxlength="120"')+
@@ -548,14 +789,15 @@ function login(register=false) {
     } catch(e) { status(e.message,true); button.disabled=false; }
   };
 }
-async function refresh(selected=null, searchOnly=false) {
+async function refresh(selected=null) {
   const request=++version;
-  const [result,extra]=await Promise.all([rpc('pv_view',{selected,search:query,page_no:offset}),
-    searchOnly?setup:desk(selected?'member':'setup',selected).catch(error=>{
-      if(error.code==='PGRST202'||/Unknown section|Could not find the function/.test(error.message)) return null;
-      throw error;
-    })]);
+  const missing=error=>{
+    if(error.code==='PGRST202'||/Unknown section|Could not find the function/.test(error.message)) return null;
+    throw error;
+  };
+  const [result,extra,queue]=await Promise.all([rpc('pv_view',{selected,search:'',page_no:0}),desk(selected?'member':'setup',selected).catch(missing),list('waiting').catch(missing)]);
   if(request!==version) return;
+  if(queue) waiting=queue.remittance+Object.values(queue.requests).reduce((a,b)=>a+b,0);
   if(selected) {
     profile={...result,extra:extra||{guarantors:[],receipts:[]}};
     showProfile();
@@ -564,70 +806,39 @@ async function refresh(selected=null, searchOnly=false) {
   state=result;
   setup=extra;
   profile=null;
-  if(searchOnly && $('results')) return showResults();
   renderNavigation();
   screen.oninput=null;
   if(setup&&page==='dashboard'&&state.staff.role==='officer'&&!state.groups.length) {
     screen.innerHTML='<h1>Dashboard</h1><div class="panel"><p>No groups are assigned to you yet. Ask your administrator to assign your groups.</p></div>';
     return;
   }
-  if(!setup) {
-    screen.innerHTML='<h1>Database update needed</h1><div class="panel"><p>Run 007_matching_forms.sql in the Planet Victory SQL Editor, then refresh.</p></div>';
+  if(!setup||!queue) {
+    screen.innerHTML='<h1>Database update needed</h1><div class="panel"><p>Run '+(setup?'009_matching_tabs.sql':'007_matching_forms.sql')+' in the Planet Victory SQL Editor, then refresh.</p></div>';
     return;
   }
   await openSection();
-}
-function clients() {
-  screen.innerHTML=`<div class="row"><h1>Members</h1>${state.staff.role!=='assistant'?btn('client','New member','','primary'):''}</div>
-    <section class="panel"><div class="row"><h2>Member directory</h2><input type="search" aria-label="Search clients" placeholder="Name, group, phone or reference" value="${esc(query)}"></div><div id="results" class="list"></div></section>`;
-  let timer;
-  screen.querySelector('input').oninput=e=>{
-    query=e.target.value;
-    offset=0;
-    clearTimeout(timer);
-    timer=setTimeout(()=>refresh(null,true).catch(showError),250);
-  };
-  showResults();
-}
-function showResults() {
-  $('results').innerHTML=state.clients.slice(0,25).map(c=>line(esc(c.name),esc([c.reference,c.group_name,c.phone].join(' · ')),btn('profile','View account',c.id))).join('')||'<p class="muted">No matching members.</p>';
-  if(offset||state.clients.length>25) $('results').innerHTML+=`<div class="row">${offset?btn('previous','Previous'):''}${state.clients.length>25?btn('next','Next'):''}</div>`;
 }
 function showProfile() {
   const c=profile.client;
   const active=profile.loans.filter(l=>l.balance>0), extra=profile.extra;
   const total=active.reduce((sum,l)=>sum+l.balance,0);
   const group=state.groups.find(g=>g.id===c.team);
+  const tabs={
+    overview:()=>panel('Member details',line('Personal',details(c.gender,c.date_of_birth&&'Born '+dateLabel(c.date_of_birth),c.email,c.address,c.town)||'—','')+line('Work',details(c.occupation,c.employer,c.income&&money(c.income)+' income')||'—','')+
+      line('Registered',c.registered_on?dateLabel(c.registered_on):'—','')+extra.guarantors.map(g=>line('Guarantor · '+esc(g.name),details('ID '+g.national_id,g.phone,g.location,g.relationship),'')).join('')),
+    payments:()=>panel('Recorded payments',extra.receipts.map(r=>line(kinds[r.kind]+' · '+money(r.details.amount),dateLabel(r.details.meeting||r.details.date||r.created_at)+' · '+esc(r.status)+' · By '+esc(r.submitted)+(r.details.note?' · '+esc(r.details.note):''),
+      admin()&&r.status==='approved'&&r.reversible?btn('reverse','Reverse',r.id):'')).join('')),
+    transactions:()=>panel('Latest transactions',profile.entries.map(entry=>line(esc(entry.note),esc(entry.account)+' · '+dateLabel(entry.paid_on),`<span class="value">${entry.amount<0?'−':'+'}${money(Math.abs(entry.amount))}</span>`)).join('')),
+    loans:()=>profile.loans.map(l=>panel(esc(l.item)+(l.legacy_ref?' · '+esc(l.legacy_ref):''),`<div class="facts">${[['Loan value',l.price==null?'—':money(l.price)],['Balance at issue',money(l.opening)],['Weekly payment',money(l.weekly)],['Issued',dateLabel(l.issued)],['First due',dateLabel(l.first_due)],['Paid',money(l.opening-l.balance)],['Balance',money(l.balance)],['Due now',l.due?'<span class="warning">'+money(l.due)+'</span>':'Up to date']].map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>
+      <div class="bar"><i style="width:${Math.min(100,Math.round((l.opening-l.balance)/l.opening*100))}%"></i></div><div class="actions">${btn('schedule','View schedule',l.id)}</div>`)).join('')||panel('Loans','')
+  };
   screen.innerHTML=`${btn('page','← '+labels[page],page,'plain')}
     <div class="row"><div><h1>${esc(c.name)}</h1><small>${esc(c.reference)} · ${esc(group?.name)} · ${esc(c.phone)}${c.national_id?' · ID '+esc(c.national_id):''}</small></div>
     <div class="actions">${state.staff.role!=='assistant'?btn('client','Edit',c.id):''}${can('record_savings')||can('record_repayments')&&active.length?btn('entry','Record payment and savings','','primary'):''}${btn('charge','Charge')}${can('submit_orders')?btn('order','New order')+btn('loan','Loan for other item'):''}</div></div>
     ${cards([['Loan balance',money(total)],['Available savings',money(profile.savings)],['Excess credit',money(profile.excess)],['Charges paid',money(profile.charges)]])}
     ${c.active===false?'<p class="warning">This member is inactive.</p>':''}
-    ${panel('Loans',profile.loans.map(l=>line(esc(l.item)+(l.legacy_ref?' · '+esc(l.legacy_ref):''),money(l.weekly)+' weekly · First due '+esc(l.first_due),`<div class="value">${money(l.balance)}<br><small class="${l.due?'warning':''}">${l.due?money(l.due)+' due':l.balance?'Up to date':'Paid'}</small></div>`)).join(''))}
-    ${panel('Latest transactions',profile.entries.map(entry=>line(esc(entry.note),esc(entry.account)+' · '+dateLabel(entry.paid_on),`<span class="value">${entry.amount<0?'−':'+'}${money(Math.abs(entry.amount))}</span>`)).join(''))}
-    ${panel('Recorded payments',extra.receipts.map(r=>line(kinds[r.kind]+' · '+money(r.details.amount),dateLabel(r.details.meeting||r.details.date||r.created_at)+' · '+esc(r.status)+' · By '+esc(r.submitted)+(r.details.note?' · '+esc(r.details.note):''),
-      admin()&&r.status==='approved'&&r.reversible?btn('reverse','Reverse',r.id):'')).join(''))}
-    ${panel('Member details',line('Personal',details(c.gender,c.date_of_birth&&'Born '+dateLabel(c.date_of_birth),c.email,c.address,c.town)||'—','')+line('Work',details(c.occupation,c.employer,c.income&&money(c.income)+' income')||'—','')+
-      line('Registered',c.registered_on?dateLabel(c.registered_on):'—','')+extra.guarantors.map(g=>line('Guarantor · '+esc(g.name),details('ID '+g.national_id,g.phone,g.location,g.relationship),'')).join(''))}`;
-}
-function approvals() {
-  screen.innerHTML='<h1>Pending approvals</h1>'+panel('Requests',state.requests.map(r=>{
-    const d=r.details;
-    const detail=r.kind==='loan'?`${esc(d.item)} · ${money(d.price)} · ${money(d.weekly)} weekly · ${d.weeks} weeks${d.note?'<br>'+esc(d.note):''}<br>Deposit ${money(d.deposit)} · Fee ${money(d.fee)} · Interest ${money(d.interest)}<br>Required savings ${money(d.required)} · Loan balance ${money(d.opening)}`:
-      money(d.amount)+' · '+details(d.note||d.source,dateLabel(d.meeting||d.date||r.created_at));
-    return line(esc(r.name)+' · '+kinds[r.kind],detail+'<br>Submitted by '+esc(r.submitted),admin()||r.kind==='loan'&&can('approve_orders')&&r.submitted_by!==state.staff.id?`<div class="actions">${r.kind==='loan'&&admin()?btn(d.items?'order':'loan','Edit',r.id):''}${btn('reject','Reject',r.id)}${btn('approve',r.kind==='loan'?'Issue loan':'Approve',r.id,'primary')}</div>`:'');
-  }).join(''));
-}
-function groups() {
-  screen.innerHTML=`<div class="row"><h1>Groups</h1>${state.staff.role!=='officer'?btn('group','New group','','primary'):''}</div>`+
-    panel('Meeting days',state.groups.map(g=>line((g.number?g.number+'. ':'')+esc(g.name),[branchName(g.branch),days[g.weekday-1]+(g.meeting_time?' '+esc(g.meeting_time.slice(0,5)):''),details(g.location,'M-Pesa code '+g.code,'Officer '+(setup.officers.find(o=>o.id===g.officer)?.name||'not assigned'),g.chairman_name&&'Chairman '+g.chairman_name+' '+(g.chairman_phone||''),g.active===false&&'Inactive')].join(' · '),
-      state.staff.role!=='officer'?btn('group','Edit',g.id):'')).join(''));
-}
-function administration() {
-  screen.innerHTML='<h1>Staff & Permissions</h1>'+panel('Branches',state.branches.map(b=>line(esc(b.name),'','')).join('')+btn('branch','New branch'))+
-    panel('Staff',state.employees.map(s=>line(esc(s.name),[roles[s.role],branchName(s.branch),esc(s.phone||''),s.active?'':'Access stopped'].filter(Boolean).join(' · '),btn('employee','Edit',s.id))).join('')+
-      '<div class="actions">'+(available?btn('invite','Add employee','','primary'):'')+btn('staff','Link existing login')+'</div>')+
-    panel('Existing loans',btn('import','Import opening balances'));
+    <div class="tabs" role="tablist">${[['overview','Overview'],['payments','Savings & repayments ('+extra.receipts.length+')'],['loans','Loans ('+profile.loans.length+')'],['transactions','All transactions']].map(([id,name])=>`<button type="button" role="tab" aria-selected="${profileTab===id}" data-do="profile_tab" data-id="${id}">${name}</button>`).join('')}</div>
+    ${tabs[profileTab]()}`;
 }
 function showError(e){ status(e.message,true); }
 function preview(container=form,event,itemPrice) {
@@ -665,6 +876,14 @@ function edit(action,id) {
   const title=({staff:'Link existing login',invite:'Add employee',branch:'New branch',import:'Import existing loans',approve:'Confirm approval',reject:'Reject request'})[action];
   show(action,id,title,fields[action],({approve:'Confirm approval',reject:'Reject',import:'Review import'})[action]||'Save');
 }
+const report=r=>status(r.done+(r.skipped===undefined?' approved.':' items added.')+(r.skipped?' '+r.skipped+' already in the branch were skipped.':'')+(r.failed.length?' '+r.failed.length+' not completed: '+[...new Set(r.failed.map(f=>(f.name?f.name+': ':'')+f.message))].slice(0,3).join(' · '):''),Boolean(r.failed.length));
+async function approveSelected() {
+  const ids=Array.from(document.querySelectorAll('[data-pick]:checked')).map(b=>b.dataset.pick);
+  if(!ids.length) return status('Tick the savings, repayments or charges to approve. Loans and remittances are decided one at a time.',true);
+  const total=sectionData.filter(r=>ids.includes(r.id)).reduce((sum,r)=>sum+Number(r.amount),0);
+  show('approve_many','','Approve '+ids.length+(ids.length===1?' entry':' entries'),'<p>This posts <strong>'+money(total)+'</strong> to member accounts.</p>','Approve '+ids.length);
+  collect=data=>{data.ids=ids};
+}
 function importRows(text) {
   const rows=text.trim().split(/\r?\n/).map((line,index)=>{
     const cols=line.split('\t').map(s=>s.trim());
@@ -680,7 +899,7 @@ let batch;
 form.onsubmit=async event=>{
   event.preventDefault();
   if(busy) return;
-  const {action,id,token}=form.dataset;
+  const {action,id,token}=form.dataset, again=event.submitter?.id==='again';
   const data=Object.fromEntries(new FormData(form));
   if(id) data.id=id;
   if(['entry','charge'].includes(action)) data.client=profile.client.id;
@@ -704,12 +923,16 @@ form.onsubmit=async event=>{
     $('submit').disabled=true;
     if(officeActions.includes(action)) await rpc('pv_work',{operation:action,data,token});
     else if(accountActions.includes(action)) await rpc('pv_action',{action,payload:data,token});
-    else await rpc('pv_save',{operation:operationNames[action]||action,data,token});
+    else if(!tableActions.includes(action)) await rpc('pv_save',{operation:operationNames[action]||action,data,token});
+    let result;
+    if(tableActions.includes(action)) result=await rpc('pv_do',{operation:action,data,token});
     dialog.close();
     const waits=!id&&(['order','loan'].includes(action)||!admin()&&['entry','charge'].includes(action));
     status(waits?(admin()?'Order saved. Open Approvals to issue the loan.':'Submitted for approval.'):['entry','charge','allocate'].includes(action)?'Posted to the member account.':'Saved successfully.');
     await refresh();
     if(selected) await refresh(selected);
+    if(result?.failed) report(result);
+    if(again) await openForm('item','');
   } catch(e) {
     if(dialog.open) $('error').textContent=e.message;
     else status('Saved. Refresh the page to see the latest records.',true);
@@ -745,21 +968,38 @@ document.addEventListener('click',async event=>{
     else if(action==='page'||action==='collect') {
       page=action==='collect'?'sheet':id;
       sheetGroup=action==='collect'?id:'';
-      sectionPage=0;
-      sectionQuery='';
+      delete filters[page];
       await refresh();
-    } else if(action==='export') exportCsv();
-    else if(['filter','back','more','ledger'].includes(action)) {
-      sectionQuery=$('filter').value.trim();
-      sectionPage=action==='back'?sectionPage-1:action==='more'?sectionPage+1:0;
-      if(action==='ledger') ledger=id;
+    } else if(action==='group_members') {
+      page='members';
+      filters.members={period:null,status:'active',group:id,page:0};
+      await refresh();
+    } else if(action==='tab'||action==='period') {
+      Object.assign(filter(),{[action==='tab'?'status':'period']:id,page:0});
+      if(id==='custom') Object.assign(filter(),{from:filter().from||state.today,to:filter().to||state.today});
       await openSection();
-    } else if(action==='profile') await refresh(id);
-    else if(action==='next'||action==='previous') {
-      offset+=action==='next'?1:-1;
-      await refresh(null,true);
-    } else if(action==='match') await matchForm(action,id);
-    else if(forms.includes(action)) await openForm(action,id);
+    } else if(action==='pageto') {
+      filter().page=Number(id);
+      await loadTable();
+    } else if(action==='export') await exportSheet();
+    else if(action==='download') await (page==='accounting'?toExcel('Accounting',sectionData):exportTable(page,filter()));
+    else if(action==='report_export') await exportTable(id,reportFilter(id));
+    else if(action==='report_preview') await previewReport(id);
+    else if(action==='template') await itemTemplate();
+    else if(action==='import_file') importItems();
+    else if(action==='schedule') showSchedule((profile?.loans||sectionData).find(l=>l.id===id));
+    else if(action==='letter') demandLetter(sectionData.find(l=>l.id===id));
+    else if(action==='purchase_detail') purchaseDetail(sectionData.find(r=>r.id===id));
+    else if(action==='approve_many') await approveSelected();
+    else if(action==='profile_tab') {
+      profileTab=id;
+      showProfile();
+    } else if(action==='profile') {
+      profileTab='overview';
+      await refresh(id);
+    }
+    else if(action==='match') await matchForm(action,id);
+    else if(forms.includes(action)||tableActions.includes(action)) await openForm(action,id);
     else edit(action,id);
   } catch(e) {showError(e)}
 });

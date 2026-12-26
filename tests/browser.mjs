@@ -39,6 +39,7 @@ try {
       return send(null);
     }
     if(file==='rest/v1/rpc/pv_view') return send({staff:{name:'Grace',role:'admin'},business:'Example',clients:[],branches:[],groups:[],count:0,outstanding:0,due:0,pending:0});
+    if(file==='rest/v1/rpc/pv_list') return send({code:'PGRST202',message:'Missing function'},404);
     if(file==='rest/v1/rpc/pv_desk') return send({code:'PGRST202',message:'Missing function'},404);
     return route.abort();
   });
@@ -77,14 +78,15 @@ try {
   const nav=async name=>{
     if(await page.locator('#menu').isVisible()) await click('Open navigation');
     await page.locator('nav').getByRole('button',{name,exact:true}).click();
-    await page.getByRole('heading',{name:name.replace(/ \(\d+\)$/,'').replace('Approvals','Pending approvals'),exact:true}).waitFor();
+    await page.getByRole('heading',{name:name.replace(/ \(\d+\)$/,'').replace('Savings','Savings Ledger').replace('Repayments','Repayments Register'),exact:true}).waitFor();
   };
   await nav('Members');
   const search=page.getByRole('searchbox');
+  await page.getByText('PV001',{exact:false}).first().waitFor();
   await search.fill('Amina');
   await page.waitForTimeout(450);
   assert.equal(await search.evaluate(e=>e===document.activeElement),true);
-  await click('Approvals (1)');
+  await nav('Approvals (1)');
   await click('Issue loan');
   await click('Confirm approval');
   await page.getByText('Saved successfully.').waitFor();

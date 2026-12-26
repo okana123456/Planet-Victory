@@ -1,0 +1,141 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {database} from './db.mjs';
+test('009 collects approvals, imports items and lists every tab',async t=>{
+  const x=await database(), {db,act,work,view,desk,save,login,client,branch,team,list,run}=x;
+  t.after(()=>db.close());
+  await x.upgrade(); await x.assign();
+  const officer=(await desk('setup')).officers[0].id, today=(await view()).today;
+  await save('group',{id:team,officer});
+  await save('group',{branch,name:'Other',weekday:'5'});
+  const other=(await view()).groups.find(g=>g.name==='Other').id;
+  await save('member',{team:other,name:'Zed',reference:'Z1',phone:'1',existing:'true'});
+  const zed=(await view(null,'Z1')).clients[0].id;
+  await login('officer');
+  await save('remittance',{team,ref:'OLD1',amount:'70'});
+  await login('admin');
+  await save('remittance',{team:other,ref:'OLD2',amount:'80'});
+  const money=async()=>(await db.query('select account,sum(amount)::float v from pv.entries group by 1 order by 1')).rows;
+  const before=await money();
+  await x.tabs();
+  assert.deepEqual(await money(),before);
+  // Only the officer's unmatched remittance waits. Admin ones count as confirmed.
+  assert.deepEqual((await list('remittance')).rows.map(r=>[r.description,r.status]).sort(),[['OLD1','pending'],['OLD2','confirmed']]);
+
+  // Everything to approve is in one list.
+  await login('officer');
+  await save('entry',{client,saving:'5000',source:'shop',note:'Cash'});
+  await save('charge',{client,amount:'30',note:'Card'});
+  await save('remittance',{team,ref:'NEW1',amount:'100'});
+  await login('assistant');
+  await save('entry',{client:zed,saving:'200',source:'shop'});
+  await save('order',{client,item:'Table',price:'1000',weekly:'200'});
+  await login('admin');
+  let all=await list('approvals');
+  assert.deepEqual(all.counts,{saving:2,charge:1,loan:1,remittance:2});
+  assert.equal(all.total,6);
+  assert.deepEqual(await list('waiting'),{requests:{saving:2,charge:1,loan:1},remittance:2});
+  assert.equal((await list('approvals',{status:'remittance'})).rows.length,2);
+  assert.equal((await list('approvals',{group:other})).total,1);
+  const id=(kind,name)=>all.rows.find(r=>r.kind===kind&&(!name||r.name===name||r.reference===name)).id;
+  const batch=await run('approve_many',{ids:[id('saving','Zed'),id('saving','Amina Wanjiku'),id('charge'),id('loan')]});
+  assert.equal(batch.done,3);
+  assert.match(batch.failed[0].message,/one at a time/);
+  assert.equal((await run('approve_many',{ids:[id('charge')]})).failed.length,1);
+  assert.equal((await view(client)).savings,5000);
+  assert.equal((await view(zed)).savings,200);
+  await save('approve',{id:id('loan')});
+  // Remittances: reject frees the code, confirming can link a receipt.
+  await assert.rejects(run('decline',{id:id('remittance','OLD1'),reason:''}),/reason/);
+  await run('decline',{id:id('remittance','OLD1'),reason:'Wrong amount'});
+  await login('officer');
+  await save('remittance',{team,ref:'OLD1',amount:'75'});
+  await assert.rejects(run('confirm',{id:id('remittance','NEW1')}),/Super admin/);
+  assert.equal((await run('approve_many',{ids:[id('charge')]})).done,0);
+  await login('admin');
+  await save('mpesa',{team,ref:'NEW1',amount:'100'});
+  await run('confirm',{id:id('remittance','NEW1'),payment:(await desk('choices')).payments[0].id});
+  await assert.rejects(run('confirm',{id:id('remittance','NEW1')}),/already been decided/);
+  const sent=(await list('remittance',{group:team})).rows;
+  assert.deepEqual(sent.map(r=>[r.description,r.status,r.matched_ref]).sort(),[['NEW1','confirmed','NEW1'],['OLD1','pending',null],['OLD1','rejected',null]]);
+  assert.equal((await list('mpesa',{status:'used'})).total,1);
+  assert.equal((await list('mpesa',{status:'open'})).total,0);
+
+  // Quick inventory entry.
+  const token=crypto.randomUUID(), rows=[{name:'Sofa',category:'Furniture',stock:'10',cost:'15000.00',price:'18000.00',reorder_level:'3'},{name:'Blanket',price:'1000',stock:'0'},{name:'sofa',price:'1'},{name:'Bad',price:'0'},{name:'Bad2',price:'5',stock:'1.5'}];
+  const result=await run('import_items',{branch,rows},token);
+  assert.deepEqual([result.done,result.skipped,result.failed.map(f=>f.name)],[2,1,['Bad','Bad2']]);
+  await assert.rejects(run('import_items',{branch,rows},token),/already submitted/);
+  let stock=await list('inventory');
+  assert.deepEqual(stock.rows.map(i=>[i.name,i.stock,i.category]),[['Blanket',0,'Other'],['Sofa',10,'Furniture']]);
+  assert.deepEqual([stock.amount,stock.cost,stock.units],[180000,150000,10]);
+  const [blanket,sofa]=stock.rows.map(i=>i.id);
+  await run('restock',{id:blanket,units:'4'});
+  await assert.rejects(run('restock',{id:blanket,units:'-1'}),/units/);
+  assert.equal((await list('inventory',{status:'low'})).rows[0].name,'Blanket');
+  await save('vendor',{branch,name:'Moses'}); await save('vendor',{branch,name:'Unused'});
+  const vendors=(await list('suppliers')).rows;
+  await save('purchase',{vendor:vendors[0].id,lines:[{item:sofa,quantity:'2',cost:'14000'}]});
+  const bought=await list('purchase');
+  assert.deepEqual([bought.amount,bought.sales,bought.units,bought.rows[0].lines[0].name],[28000,36000,2,'Sofa']);
+  await assert.rejects(run('delete_item',{id:sofa}),/cannot be deleted/);
+  await run('delete_item',{id:blanket});
+  await assert.rejects(run('delete_vendor',{id:vendors[0].id}),/cannot be deleted/);
+  await run('delete_vendor',{id:vendors[1].id});
+  await save('expense',{branch,category:'Transport',amount:'500'}); await save('expense',{branch,category:'Salary',amount:'900'});
+  assert.equal((await list('expense',{status:'Salary'})).amount,900);
+  await run('delete_expense',{id:(await list('expense',{status:'Transport'})).rows[0].id});
+  assert.equal((await list('audit',{search:'deleted'})).total,3);
+
+  // Tables, filters and totals.
+  let savings=await list('savings');
+  assert.equal(savings.amount,5200);
+  assert.equal((await list('savings',{officer})).total,1);
+  assert.equal((await list('savings',{from:today,to:today})).total,2);
+  assert.equal((await list('savings',{to:'2020-01-01'})).total,0);
+  assert.equal((await list('savings',{search:'100%'})).total,0);
+  assert.equal((await list('members',{search:'zed'})).rows[0].standing,'Eligible');
+  assert.equal((await list('groups')).rows.find(g=>g.id===team).savings,(await view(client)).savings);
+  let loan=(await list('loans',{status:'active'})).rows[0];
+  assert.equal(loan.officer,'Mary');
+  assert.equal(new Date(loan.next_due).getUTCDay(),3);
+  const bucket=async shift=>{await db.query("update pv.loans set first_due=pv.today()+$1::int",[shift]);return (await list('arrears')).rows[0].bucket};
+  assert.deepEqual([await bucket(0),await bucket(-7),await bucket(-3),await bucket(5),await bucket(20)],['today','arrears','arrears','week','track']);
+  assert.deepEqual((await list('arrears')).counts,{track:1});
+  await db.exec('update pv.loans set first_due=pv.today()');
+  await save('entry',{client,loan:loan.id,payment:'150'});
+  await save('entry',{client,loan:loan.id,payment:'250'});
+  await save('reverse',{id:(await list('repayments')).rows.find(r=>r.amount===250).id,reason:'x'});
+  await save('reverse',{id:(await list('savings')).rows.find(r=>r.name==='Zed').id,reason:'x'});
+  assert.equal((await list('repayments')).amount,150);
+  // Accounting agrees with the ledger.
+  const books=await list('accounting');
+  assert.deepEqual([books.saved,books.repaid,books.registration,books.charges,books.fees,books.deposits],[5000,150,50,30,50,300]);
+  const p=await view(client);
+  assert.equal(books.saved-books.fees-books.deposits,p.savings);
+  assert.equal(books.savings_balance,p.savings);
+  assert.equal(books.outstanding,p.loans[0].balance);
+  assert.deepEqual([books.purchases,books.expenses,books.issued_value],[28000,900,1000]);
+  assert.deepEqual(books.by_group.map(g=>[g.name,g.total]),[['Umoja',5150]]);
+  assert.equal(books.officers[0].repaid,150);
+  assert.equal((await list('accounting',{to:'2020-01-01'})).saved,0);
+  for(const s of ['approvals','groups','members','savings','repayments','excess','charges','loans','arrears','orders','inventory','suppliers','purchase','expense','mpesa','remittance','audit','staff','dashboard']) assert.ok(await list(s,{all:true,search:s==='staff'?'':''}),s);
+
+  // Officers see assigned groups only.
+  await login('officer');
+  assert.deepEqual([(await list('members')).total,(await list('savings')).total,(await list('groups')).total,(await list('remittance')).total],[1,1,1,3]);
+  assert.equal('purchases' in await list('dashboard'),false);
+  for(const s of ['accounting','audit','staff','expense','suppliers','purchase','orders','inventory']) await assert.rejects(list(s),/permission/,s);
+  for(const op of ['import_items','restock','delete_item','delete_vendor','delete_expense','confirm','decline']) await assert.rejects(run(op,{id:sofa,branch,rows}),/permission|Super admin/,op);
+  // Other businesses see nothing.
+  await db.exec("insert into auth.users(id,email) values(gen_random_uuid(),'other@test')");
+  await login('other');
+  await db.exec("select public.pv_register('Other','Alex','test-key')");
+  for(const s of ['approvals','groups','members','savings','loans','inventory','purchase','remittance','expense','audit','orders']) assert.equal((await list(s)).total,0,s);
+  assert.equal((await list('staff')).total,1);
+  await assert.rejects(run('import_items',{branch,rows}),/Choose a branch/);
+  await assert.rejects(run('restock',{id:sofa,units:'1'}),/unavailable/);
+  await db.exec('set role anon');
+  await assert.rejects(list('groups'),/permission denied/);
+  await db.exec('reset role');
+});
