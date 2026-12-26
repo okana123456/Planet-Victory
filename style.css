@@ -47,6 +47,9 @@ dialog { width:min(480px,94vw); max-height:90dvh; color:inherit; padding:24px }
 dialog::backdrop { background:#09264388 }
 #submit,.login button { width:100% }
 .login { margin:7vh auto; max-width:430px; padding:32px }
+.login button+button { margin-top:10px }
+.login:has([name=business_name]) { margin-top:0 }
+#identity small { overflow-wrap:anywhere }
 .quote { padding:14px; background:#eff7f2; color:#115137; border-radius:8px; margin:12px 0; font-size:14px }
 .quote:empty { display:none }
 @media(max-width:760px) {

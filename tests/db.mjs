@@ -1,13 +1,15 @@
 import {PGlite} from '@electric-sql/pglite';
+import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
 import {readFileSync} from 'node:fs';
 
-export async function database() {
-  const db = new PGlite();
+export async function database(empty=false) {
+  const db = new PGlite({extensions:{pgcrypto}});
   await db.exec(`
     create role authenticated;
     create role anon;
     create schema auth;
-    create table auth.users(id uuid primary key,email text);
+    create schema extensions;
+    create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz default now());
     create function auth.uid() returns uuid language sql as
       $$ select current_setting('test.user')::uuid $$;
     insert into auth.users values
@@ -16,10 +18,12 @@ export async function database() {
       ('00000000-0000-0000-0000-000000000003','officer@test');
     set test."user"='00000000-0000-0000-0000-000000000001';
   `);
-  for (const file of ['001_ledger.sql','002_rls.sql']) {
+  for (const file of ['001_ledger.sql','002_rls.sql','003_businesses.sql']) {
     await db.exec(readFileSync('supabase/migrations/'+file,'utf8'));
   }
-  await db.exec("insert into pv.staff(id,name,role) values(auth.uid(),'Grace','admin')");
+  if(empty) return db;
+  await db.exec("insert into pv.registration(key_hash) values(extensions.crypt('test-key',extensions.gen_salt('bf',4)))");
+  await db.exec("select public.pv_register('Sample business','Grace','test-key')");
   const call = async (sql,args=[]) => (await db.query(sql,args)).rows[0].data;
   const view = (selected=null,search='',page=0)=>call('select public.pv_view($1,$2,$3) data',[selected,search,page]);
   const act = (action,payload,token=crypto.randomUUID())=>call('select public.pv_action($1,$2,$3) data',[action,payload,token]);

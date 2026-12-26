@@ -1,4 +1,4 @@
-import {rpc, signIn, signOut, signedIn, demo} from './connection.js';
+import {rpc, signIn, signOut, signedIn, demo, registerBusiness} from './connection.js';
 
 const $ = id => document.getElementById(id);
 const screen = $('screen');
@@ -23,17 +23,36 @@ function status(message='',bad=false) {
   $('status').textContent=message;
   $('status').className=bad?'bad':'';
 }
-function login() {
+function login(register=false) {
   $('nav').innerHTML=$('identity').innerHTML='';
-  screen.innerHTML=`<form class="panel login"><h1>Staff sign in</h1>${field('email','Email','email','autocomplete="username"')}${field('password','Password','password','autocomplete="current-password"')}<button>Sign in</button></form>`;
+  const title=register?'Create business':'Staff sign in';
+  const details=register?field('business_name','Business name','text','maxlength="120"')+
+    field('admin_name','Administrator name','text','maxlength="100" autocomplete="name"'):'';
+  const password=register?field('password','Create password','password','autocomplete="new-password" minlength="8"')+
+    field('confirmation','Confirm password','password','autocomplete="new-password" minlength="8"')+
+    field('registration_key','Business registration key','password','autocomplete="off" maxlength="72"'):
+    field('password','Password','password','autocomplete="current-password"');
+  screen.innerHTML=`<form class="panel login"><h1>${title}</h1>${details}
+    ${field('email',register?'Administrator email':'Email','email','autocomplete="username"')}${password}
+    <button type="submit">${register?'Register business':'Sign in'}</button>
+    ${btn(register?'signin':'register',register?'Back to sign in':'Create business')}</form>`;
   screen.querySelector('form').onsubmit=async event=>{
     event.preventDefault();
     const data=new FormData(event.target);
     const button=event.target.querySelector('button');
     button.disabled=true;
     try {
-      await signIn(data.get('email'),data.get('password'));
+      status();
+      if(register) {
+        if(data.get('password')!==data.get('confirmation')) throw Error('Passwords do not match.');
+        if(!await registerBusiness(data)) {
+          status('Check your email for the confirmation link. After confirming, return to Create business and submit the same details to finish registration.');
+          button.disabled=false;
+          return;
+        }
+      } else await signIn(data.get('email'),data.get('password'));
       await refresh();
+      if(register) status('Business created. Open Administration to add your first branch.');
     } catch(e) { status(e.message,true); button.disabled=false; }
   };
 }
@@ -51,7 +70,7 @@ async function refresh(selected=null, searchOnly=false) {
   if(searchOnly && $('results')) return showResults();
   const pages=['Clients','Approvals','Groups',...(admin()?['Administration']:[])];
   $('nav').innerHTML=pages.map(label=>`<button data-do="page" data-id="${label}" ${label===page?'aria-current="page"':''}>${label}${label==='Approvals'?' ('+state.pending+')':''}</button>`).join('');
-  $('identity').innerHTML=demo?'<strong>Sample data</strong>':`<small style="color:white">${esc(state.staff.name)} · ${roles[state.staff.role]}</small>`+btn('logout','Sign out','','plain');
+  $('identity').innerHTML=demo?'<strong>Sample data</strong>':`<small style="color:white">${esc(state.business)} · ${esc(state.staff.name)} · ${roles[state.staff.role]}</small>`+btn('logout','Sign out','','plain');
   if(page==='Clients') clients();
   if(page==='Approvals') approvals();
   if(page==='Groups') groups();
@@ -196,7 +215,9 @@ document.addEventListener('click',async event=>{
   const {do:action,id}=button.dataset;
   status();
   try {
-    if(action==='logout') {
+    if(action==='register'||action==='signin') {
+      login(action==='register');
+    } else if(action==='logout') {
       await signOut();
       state=profile=null;
       login();

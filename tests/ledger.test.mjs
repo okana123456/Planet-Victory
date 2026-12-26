@@ -1,6 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {database} from './db.mjs';
+import {readFileSync} from 'node:fs';
+
+test('empty registration migration can be rolled back',async t=>{
+  const db=await database(true);
+  t.after(()=>db.close());
+  await db.exec(readFileSync('supabase/rollback-businesses.sql','utf8'));
+  const {rows}=await db.query("select count(*)::int as count from pg_tables where schemaname='pv'");
+  assert.equal(rows[0].count,8);
+  await db.exec("insert into pv.staff(id,name,role) values(auth.uid(),'Grace','admin')");
+  await db.exec("select public.pv_action('branch','{\"name\":\"Nairobi\"}',gen_random_uuid())");
+  assert.equal((await db.query('select public.pv_view() as data')).rows[0].data.branches.length,1);
+});
 
 test('loan lifecycle, approvals, balances and legacy imports',async t=>{
   const {db,view,act,login,client,approve,team}=await database();
@@ -54,10 +66,40 @@ test('loan lifecycle, approvals, balances and legacy imports',async t=>{
   assert.equal((await view()).pending,1);
   assert.equal((await view()).outstanding,9615.52);
   const {rows}=await db.query("select count(*)::int as count from pg_tables where schemaname='pv' and rowsecurity");
-  assert.equal(rows[0].count,8);
-  await assert.rejects(db.exec((await import('node:fs')).readFileSync('supabase/rollback-empty.sql','utf8')),/Business records exist/);
+  assert.equal(rows[0].count,10);
+  await assert.rejects(db.exec(readFileSync('supabase/rollback-businesses.sql','utf8')),/Business records exist/);
   await db.exec('rollback');
   await db.exec('set role authenticated');
   await assert.rejects(db.exec('select * from pv.entries'),/permission denied/);
   assert.equal((await view()).count,1);
+  await db.exec('reset role');
+  await db.exec("insert into auth.users(id,email) values(gen_random_uuid(),'other@test')");
+  const original=await view();
+  await login('other');
+  await db.exec('set role authenticated');
+  const register=key=>db.query("select public.pv_register('Other business','Alex',$1)",[key]);
+  await assert.rejects(register('wrong'),/Invalid business registration key/);
+  await assert.rejects(view(),/Active staff access/);
+  await register('test-key');
+  await assert.rejects(register('test-key'),/already belongs/);
+  const fresh=await view();
+  assert.equal(fresh.business,'Other business');
+  assert.equal(fresh.count,0);
+  assert.equal(fresh.outstanding,0);
+  assert.equal(fresh.pending,0);
+  assert.equal(fresh.employees.length,1);
+  assert.deepEqual(fresh.branches,[]);
+  await assert.rejects(view(client),/unavailable/);
+  await assert.rejects(act('approve',{id:original.requests[0].id}),/unavailable/);
+  await assert.rejects(act('group',{branch:original.branches[0].id,weekday:1,name:'Cross'}),/your business/);
+  await assert.rejects(act('client',{team,name:'Cross',phone:'123',reference:'PV001',received:true}),/your branch/);
+  await assert.rejects(act('import',{rows:[row]}),/Unknown client/);
+  await act('branch',{name:'Nairobi'});
+  await act('group',{name:'Umoja',weekday:3,branch:(await view()).branches[0].id});
+  await act('client',{team:(await view()).groups[0].id,name:'Second',phone:'123',reference:'PV001',received:true});
+  await act('import',{rows:[row]});
+  assert.equal((await view()).outstanding,1432.76);
+  await db.exec('reset role');
+  await login('admin');
+  assert.equal((await view()).outstanding,9615.52);
 });

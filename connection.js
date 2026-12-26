@@ -22,6 +22,34 @@ async function send(path,body,auth=false) {
 export async function signIn(email,password) {
   save(await send('/auth/v1/token?grant_type=password',{email,password}));
 }
+export async function registerBusiness(data) {
+  const email = data.get('email').trim().toLowerCase();
+  const password = data.get('password');
+  const registration_key = data.get('registration_key');
+  await send('/rest/v1/rpc/pv_check_key',{registration_key});
+  let login;
+  try {
+    login = await send('/auth/v1/token?grant_type=password',{email,password});
+  } catch (error) {
+    if (error.message.includes('Email not confirmed')) return false;
+    if (!error.message.includes('Invalid login credentials')) throw error;
+    const redirect = encodeURIComponent(location.origin + location.pathname);
+    login = await send('/auth/v1/signup?redirect_to='+redirect,{email,password});
+  }
+  if (!login?.access_token) return false;
+  save(login);
+  try {
+    await rpc('pv_register',{
+      business_name:data.get('business_name').trim(),
+      admin_name:data.get('admin_name').trim(),
+      registration_key
+    });
+  } catch (error) {
+    save(null);
+    throw error;
+  }
+  return true;
+}
 export async function signOut() {
   try {await send('/auth/v1/logout',{},true)} finally {save(null)}
 }

@@ -6,4 +6,7 @@ select (select count(*) from pv.entries) as entries,
   (select count(*) from cron.job where jobname='planet-victory-due' and active) as daily_job,
   has_function_privilege('authenticated','public.pv_action(text,jsonb,uuid)','execute') as staff_access,
   has_function_privilege('anon','public.pv_action(text,jsonb,uuid)','execute') as anonymous_access,
-  has_schema_privilege('authenticated','pv','usage') as direct_access;
+  has_schema_privilege('authenticated','pv','usage') as direct_access,
+  (select count(*) from pv.registration) as configured_keys,
+  has_function_privilege('anon','public.pv_register(text,text,text)','execute') as anonymous_registration,
+  has_function_privilege('authenticated','public.pv_register(text,text,text)','execute') as staff_registration;
