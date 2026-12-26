@@ -26,7 +26,12 @@ export async function registerBusiness(data) {
   const email = data.get('email').trim().toLowerCase();
   const password = data.get('password');
   const registration_key = data.get('registration_key');
-  await send('/rest/v1/rpc/pv_check_key',{registration_key});
+  const details = {
+    business_name:data.get('business_name').trim(),
+    admin_name:data.get('admin_name').trim(),
+    registration_key
+  };
+  const ticket = await send('/rest/v1/rpc/pv_prepare_business',{email,...details});
   let login;
   try {
     login = await send('/auth/v1/token?grant_type=password',{email,password});
@@ -34,16 +39,17 @@ export async function registerBusiness(data) {
     if (error.message.includes('Email not confirmed')) return false;
     if (!error.message.includes('Invalid login credentials')) throw error;
     const redirect = encodeURIComponent(location.origin + location.pathname);
-    login = await send('/auth/v1/signup?redirect_to='+redirect,{email,password});
+    login = await send('/auth/v1/signup?redirect_to='+redirect,{
+      email,password,data:{pv_ticket:ticket}
+    });
+    if (!login?.access_token) return false;
+    save(login);
+    return true;
   }
-  if (!login?.access_token) return false;
+  // Allow a previously confirmed login to finish an older, incomplete registration.
   save(login);
   try {
-    await rpc('pv_register',{
-      business_name:data.get('business_name').trim(),
-      admin_name:data.get('admin_name').trim(),
-      registration_key
-    });
+    await rpc('pv_register',details);
   } catch (error) {
     save(null);
     throw error;

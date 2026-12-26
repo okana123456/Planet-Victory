@@ -21,9 +21,18 @@ try {
     if(request.method()==='OPTIONS') return route.fulfill({headers});
     calls.push(url.pathname);
     const send=(json,status=200)=>route.fulfill({json,status,headers});
-    if(file==='rest/v1/rpc/pv_check_key') return request.postDataJSON().registration_key==='test-key'?send(null):send({message:'Invalid business registration key.'},400);
+    if(file==='rest/v1/rpc/pv_prepare_business') {
+      const data=request.postDataJSON();
+      assert.equal(data.email,'grace@example.test');
+      assert.equal(data.business_name,'Example');
+      assert.equal(data.admin_name,'Grace');
+      return data.registration_key==='test-key'?send('sample-ticket'):send({message:'Invalid business registration key.'},400);
+    }
     if(file==='auth/v1/token') return calls.includes('/auth/v1/signup')?send({access_token:'sample'}):send({msg:'Invalid login credentials'},400);
-    if(file==='auth/v1/signup') return send({user:{id:'sample'}});
+    if(file==='auth/v1/signup') {
+      assert.deepEqual(request.postDataJSON(),{email:'grace@example.test',password:'sample-only',data:{pv_ticket:'sample-ticket'}});
+      return send({user:{id:'sample'}});
+    }
     if(file==='rest/v1/rpc/pv_register') {
       assert.equal(request.headers().authorization,'Bearer sample');
       assert.deepEqual(request.postDataJSON(),{business_name:'Example',admin_name:'Grace',registration_key:'test-key'});
@@ -44,11 +53,16 @@ try {
   await fill('registration_key','incorrect');
   await submit();
   await registration.getByText('Invalid business registration key.').waitFor();
-  assert.deepEqual(calls,['/rest/v1/rpc/pv_check_key']);
+  assert.deepEqual(calls,['/rest/v1/rpc/pv_prepare_business']);
   await fill('registration_key','test-key');
   await submit();
   await registration.getByText(/Check your email/).waitFor();
-  await submit();
+  await registration.getByRole('heading',{name:'Staff sign in'}).waitFor();
+  await fill('email','grace@example.test');
+  await fill('password','sample-only');
+  await registration.getByRole('button',{name:'Sign in',exact:true}).click();
+  assert.equal(calls.filter(path=>path==='/rest/v1/rpc/pv_prepare_business').length,2);
+  assert.equal(calls.includes('/rest/v1/rpc/pv_register'),false);
   await registration.getByText('Example · Grace · Super admin').waitFor({state:'attached'});
   assert.equal(await registration.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await registration.close();

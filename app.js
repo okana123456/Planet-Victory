@@ -46,8 +46,8 @@ function login(register=false) {
       if(register) {
         if(data.get('password')!==data.get('confirmation')) throw Error('Passwords do not match.');
         if(!await registerBusiness(data)) {
-          status('Check your email for the confirmation link. After confirming, return to Create business and submit the same details to finish registration.');
-          button.disabled=false;
+          login();
+          status('Check your email and confirm your address. Your business will be created automatically. Then sign in with your email and password.');
           return;
         }
       } else await signIn(data.get('email'),data.get('password'));

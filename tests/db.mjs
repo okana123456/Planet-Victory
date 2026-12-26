@@ -9,7 +9,7 @@ export async function database(empty=false) {
     create role anon;
     create schema auth;
     create schema extensions;
-    create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz default now());
+    create table auth.users(id uuid primary key,email text,email_confirmed_at timestamptz default now(),raw_user_meta_data jsonb);
     create function auth.uid() returns uuid language sql as
       $$ select current_setting('test.user')::uuid $$;
     insert into auth.users values
@@ -18,7 +18,7 @@ export async function database(empty=false) {
       ('00000000-0000-0000-0000-000000000003','officer@test');
     set test."user"='00000000-0000-0000-0000-000000000001';
   `);
-  for (const file of ['001_ledger.sql','002_rls.sql','003_businesses.sql']) {
+  for (const file of ['001_ledger.sql','002_rls.sql','003_businesses.sql','004_confirm_business.sql']) {
     await db.exec(readFileSync('supabase/migrations/'+file,'utf8'));
   }
   if(empty) return db;

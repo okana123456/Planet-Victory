@@ -6,12 +6,47 @@ import {readFileSync} from 'node:fs';
 test('empty registration migration can be rolled back',async t=>{
   const db=await database(true);
   t.after(()=>db.close());
+  await db.exec(readFileSync('supabase/rollback-confirm-business.sql','utf8'));
   await db.exec(readFileSync('supabase/rollback-businesses.sql','utf8'));
   const {rows}=await db.query("select count(*)::int as count from pg_tables where schemaname='pv'");
   assert.equal(rows[0].count,8);
   await db.exec("insert into pv.staff(id,name,role) values(auth.uid(),'Grace','admin')");
   await db.exec("select public.pv_action('branch','{\"name\":\"Nairobi\"}',gen_random_uuid())");
   assert.equal((await db.query('select public.pv_view() as data')).rows[0].data.branches.length,1);
+});
+
+test('a single registration creates the owner only after email confirmation',async t=>{
+  const {db,login,view}=await database();
+  t.after(()=>db.close());
+  await db.exec('set role anon');
+  const prepare=key=>db.query("select public.pv_prepare_business('owner@test','Example','Grace',$1) as ticket",[key]);
+  await assert.rejects(prepare('wrong'),/Invalid business registration key/);
+  const ticket=(await prepare('test-key')).rows[0].ticket;
+  await assert.rejects(db.exec('select * from pv.pending_business'),/permission denied/);
+  await db.exec('reset role');
+  await assert.rejects(db.exec(readFileSync('supabase/rollback-confirm-business.sql','utf8')),/Pending registrations exist/);
+  await db.exec('rollback');
+  const signup=(email,confirmed)=>db.query(`insert into auth.users(id,email,email_confirmed_at,raw_user_meta_data)
+    values(gen_random_uuid(),$1,$2,$3)`,[email,confirmed,{pv_ticket:ticket}]);
+  await signup('owner@test',null);
+  await signup('other@test',new Date());
+  await login('other');
+  await assert.rejects(view(),/Active staff/);
+  await login('owner');
+  await assert.rejects(view(),/Active staff/);
+  await db.exec("update auth.users set email_confirmed_at=now() where email='owner@test'");
+  await db.exec("update auth.users set email_confirmed_at=now() where email='owner@test'");
+  const result=await view();
+  assert.equal(result.business,'Example');
+  assert.equal(result.staff.role,'admin');
+  assert.equal(result.employees.length,1);
+  assert.equal(result.count,0);
+  assert.equal((await db.query('select * from pv.pending_business')).rows.length,0);
+  await assert.rejects(prepare('test-key'),/already registered/);
+  const immediate=(await db.query("select public.pv_prepare_business('instant@test','Instant','Judy','test-key') as ticket")).rows[0].ticket;
+  await db.query("insert into auth.users(id,email,raw_user_meta_data) values(gen_random_uuid(),'instant@test',$1)",[{pv_ticket:immediate}]);
+  await login('instant');
+  assert.equal((await view()).business,'Instant');
 });
 
 test('loan lifecycle, approvals, balances and legacy imports',async t=>{
@@ -66,7 +101,7 @@ test('loan lifecycle, approvals, balances and legacy imports',async t=>{
   assert.equal((await view()).pending,1);
   assert.equal((await view()).outstanding,9615.52);
   const {rows}=await db.query("select count(*)::int as count from pg_tables where schemaname='pv' and rowsecurity");
-  assert.equal(rows[0].count,10);
+  assert.equal(rows[0].count,11);
   await assert.rejects(db.exec(readFileSync('supabase/rollback-businesses.sql','utf8')),/Business records exist/);
   await db.exec('rollback');
   await db.exec('set role authenticated');
