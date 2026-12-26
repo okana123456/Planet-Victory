@@ -20,6 +20,10 @@ Run `supabase/migrations/008_officer_assignments.sql` after 007. Officers then s
 
 Run `supabase/migrations/009_matching_tabs.sql` once after 008, then publish `app.js` and `style.css`. The previous app keeps working on the upgraded database. Everything awaiting a decision is under **Approvals**: savings, repayments, charges, loan orders and remittances. Savings, repayments and charges can be approved in bulk. Every table reads from `pv_list`, which applies the same branch, officer and permission rules as the rest of the system. Remittances recorded by staff wait for the super admin; those recorded by the super admin are confirmed at once. Inventory can be imported from Excel (`name, category, stock, buying_price, loan_price, reorder_level`); names already in the branch are skipped. Excel files use SheetJS 0.18.5 from jsDelivr, pinned by hash and loaded only when needed.
 
+## Dashboards
+
+Run `supabase/migrations/010_dashboard.sql` once after 009, then publish `app.js` and `style.css`. It adds one read-only function. Collections count towards the officer assigned to the group, whoever recorded them. Interest earned is each repayment's share of the loan's interest, so all of it is earned when the loan is cleared; imported loans have no interest on record. Expected collection counts instalments falling on the chosen day, not older arrears.
+
 ## Local sample and tests
 
 Use Node 24 and run `npm install`, then `npm test`. Run `npm run demo` and open http://127.0.0.1:4173/ for the sample workspace. This server uses an in-memory database and resets on restart. With a fresh demo running, `node tests/browser.mjs` checks the main workflow in Chrome.

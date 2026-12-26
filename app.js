@@ -321,23 +321,56 @@ async function openSection() {
     return;
   }
   const f=filter();
-  const recent=page==='dashboard'?await Promise.all([list('savings',{...query$(f),page:0}),list('arrears',{status:'arrears'})]):[];
-  const data=await list(page,query$(f));
-  if(request!==version) return;
-  page==='dashboard'?dashboard(data,...recent):accounting(data);
-  for(const id of ['from','to']) if($(id)) $(id).onchange=e=>{f[id]=e.target.value;openSection().catch(showError)};
+  if(page==='dashboard') {
+    const [from,to]=range(f), since=new Date(state.today+'T12:00:00Z');
+    since.setUTCDate(since.getUTCDate()-({week:6,month:30,quarter:91,half:182}[f.issued]||0));
+    let data, savings;
+    try {
+      [data,savings]=await Promise.all([rpc('pv_dashboard',{f:{from,to,expected:f.expected||state.today,officer:f.officer,issued_from:f.issued?since.toISOString().slice(0,10):''}}),
+        state.staff.role==='officer'?null:list('savings',{...query$({...f,officer:''}),page:0})]);
+    } catch(error) {
+      if(error.code!=='PGRST202') throw error;
+      if(request===version) screen.innerHTML='<h1>Database update needed</h1><div class="panel"><p>Run 010_dashboard.sql in the Planet Victory SQL Editor, then refresh.</p></div>';
+      return;
+    }
+    if(request!==version) return;
+    savings?dashboard(data,savings):officerDashboard(data);
+  } else {
+    const data=await list(page,query$(f));
+    if(request!==version) return;
+    accounting(data);
+  }
+  for(const [id,key] of [['from','from'],['to','to'],['expected','expected'],['care-officer','officer'],['care-issued','issued']]) if($(id)) $(id).onchange=e=>{f[key]=e.target.value;openSection().catch(showError)};
 }
 const block=(title,body,action='')=>`<section class="panel"><div class="row"><h2>${title}</h2>${action}</div><div class="table-wrap">${body}</div></section>`;
-function dashboard(data,savings,arrears) {
+const dashboardBar=data=>`<div class="row">${periodBar(filter())}<label class="inline">Expected collection date<input type="date" id="expected" value="${esc(data.expected_day)}"></label></div>`;
+const count=(n,one,many=one+'s')=>n+' '+(n===1?one:many);
+const expectedCard=data=>['Expected collection',money(data.expected)+small(dateLabel(data.expected_day)+' · '+count(data.expected_loans,'loan')+' due')];
+const repaidCard=data=>['Repayments received',money(data.repaid)+small('Interest earned '+money(data.interest))];
+function dashboard(data,savings) {
+  const f=filter();
+  const pickers=`<div class="chips"><select id="care-issued" aria-label="Loan issued">${[['','Issued any time'],['week','Issued in last 7 days'],['month','Issued in last month'],['quarter','Issued in last 3 months'],['half','Issued in last 6 months']].map(([v,t])=>`<option value="${v}" ${v===(f.issued||'')?'selected':''}>${t}</option>`).join('')}</select>${
+    choices$('care-officer','All officers',setup.officers.map(o=>[o.id,o.name]),f.officer)}${btn('page','View all','arrears')}</div>`;
   screen.innerHTML=`<div class="row"><div><h1>Dashboard</h1><small>${dateLabel(state.today)} · ${esc(state.business)}</small></div>
-    <div class="actions">${btn('page','Collection Sheet','sheet')}${btn('page','Approvals ('+waiting+')','approvals','primary')}</div></div>${periodBar(filter())}`+
-    cards([['Savings collected',money(data.saved)],['Repayments received',money(data.repaid)],['Expected today',money(data.expected)+small(data.expected_loans+' loans')],['Waiting for approval',waiting],
-      ['Savings balance',money(data.savings_balance)],['Active loans outstanding',money(data.outstanding)+small(data.active+' loans')],['Due to date',money(data.due)],['Members',data.members+small(data.groups+' groups')],
-      ...(admin()?[['Inventory value',money(data.stock_value)+small(data.stock_items+' items')],['Loans issued',data.issued+small(money(data.issued_value))]]:[])])+
+    <div class="actions">${btn('page','Collection Sheet','sheet')}${btn('page','Approvals ('+waiting+')','approvals','primary')}</div></div>${dashboardBar(data)}`+
+    cards([['Savings collected',money(data.saved)+small(count(savings.total,'entry','entries'))],['All-time savings',money(data.saved_ever)+small(money(data.savings_balance)+' held now')],expectedCard(data),repaidCard(data),
+      ['Active loans outstanding',money(data.outstanding)+small(count(data.active,'loan'))],['Due to date',money(data.due)],['Members',data.members+small(data.eligible+' eligible for a loan')],['Groups',data.groups+small(data.groups_active+' active')],
+      ...(admin()?[['Inventory value',money(data.stock_value)+small(count(data.stock_items,'item'))]]:[]),['Loans issued',money(data.issued_value)+small(count(data.issued,'loan'))],['Waiting for approval',waiting]])+
     (admin()&&!state.branches.length?panel('Set up your first branch',btn('branch','New branch')):'')+
-    block('In arrears ('+arrears.total+')',table([col('Member',who),col('Group',r=>esc(r.team)),col('Item',r=>esc(r.item)),cash$('Due','due'),col('Next due',r=>dateLabel(r.next_due)),col('',r=>btn('profile','View account',r.client))],arrears.rows.slice(0,8),'All loans are on track.'),btn('page','View all','arrears'))+
+    block('Due and in arrears ('+data.care.total+')',table([col('Member',who),col('Item',r=>esc(r.item)+small(esc(r.team))),officerCol,cash$('Due','due'),col('Next due',r=>dateLabel(r.next_due)),col('Status',r=>badge(...buckets[r.bucket])),col('',r=>btn('profile','View account',r.client))],data.care.rows,'All loans are on track.'),pickers)+
     block('Recent savings',table([col('Date',r=>dateLabel(r.day)),col('Member',who),col('Group',r=>esc(r.team)),cash$('Amount','amount'),col('Status',r=>statusBadge(r.status))],savings.rows.slice(0,8),'No savings in this period.'),btn('page','View all','savings'))+
-    (data.officers?.length?block('Loan officers',table([col('Officer',r=>'<strong>'+esc(r.name)+'</strong>'+small(r.groups+' groups')),col('Active loans',r=>r.loans,'num'),cash$('Outstanding','outstanding'),cash$('Due','due'),cash$('Expected today','expected'),cash$('Savings collected','saved'),cash$('Repayments','repaid')],data.officers)):'');
+    (data.officers?.length?block('Officer loan portfolio',table([col('Officer',r=>'<strong>'+esc(r.name)+'</strong>'+small(count(r.groups,'group'))),col('Active loans',r=>r.loans,'num'),cash$('Loan value','value'),col('Expected on '+dateLabel(data.expected_day),r=>money(r.expected)+small(count(r.expected_loans,'loan')),'num'),cash$('Outstanding','outstanding'),cash$('Due','due')],data.officers))+
+      block('Loan officer performance',table([col('Officer',r=>'<strong>'+esc(r.name)+'</strong>'),cash$('Savings collected','saved'),cash$('Repayments','repaid'),col('Orders today',r=>r.orders_today,'num'),cash$('Loans issued in period','issued_value')],data.officers),'<small>Collections count towards the officer assigned to the group.</small>'):'');
+}
+function officerDashboard(data) {
+  const mine=data.mine;
+  screen.innerHTML=`<div class="row"><div><h1>My dashboard</h1><small>${esc(state.staff.name)} · ${dateLabel(state.today)}</small></div>
+    <div class="actions">${btn('page','Members','members')}${btn('page','Collection Sheet','sheet','primary')}</div></div>${dashboardBar(data)}`+
+    cards([['My groups',data.groups_active],['Savings collected',money(data.saved)],repaidCard(data),expectedCard(data),['Active loans I manage',data.active],['Outstanding balance',money(data.outstanding)+small(money(data.due)+' due')],['Loans issued today',money(data.issued_today)],
+      ['My entries waiting',mine.savings+mine.repayments+small([mine.savings?'Savings '+money(mine.savings_amount)+' ('+mine.savings+')':'',mine.repayments?'Repayments '+money(mine.repayments_amount)+' ('+mine.repayments+')':''].filter(Boolean).join('<br>')||'Nothing waiting')]])+
+    block('My groups',table([col('Group',r=>'<strong>'+esc(r.name)+'</strong>'),col('Meeting day',r=>days[r.weekday-1]+small(r.meeting_time?esc(r.meeting_time.slice(0,5)):'')),col('Members',r=>r.members,'num'),cash$('Total savings','savings'),cash$('Savings today','saved_today'),cash$('Repayments today','repaid_today'),col('',r=>btn('collect','Collect',r.id))],data.my_groups,'No groups assigned.'))+
+    block('My active loans ('+data.active+')',table([col('Member',r=>'<strong>'+esc(r.name)+'</strong>'+small(details(r.national_id||r.reference,r.team))),col('Item',r=>esc(r.item)),col('Next due',r=>dateLabel(r.next_due)),
+      col('Expected on '+dateLabel(data.expected_day),r=>r.expected>0?'<strong>'+money(r.expected)+'</strong>':'—','num'),cash$('Loan value','value'),cash$('Outstanding','balance'),col('Due now',r=>r.due>0?'<strong class="warning">'+money(r.due)+'</strong>':'—','num'),col('',r=>btn('profile','View account',r.client))],data.my_loans,'No active loans.'),btn('page','View all','loans'));
 }
 function accounting(data) {
   const money$=(label,n,note='')=>line(label,note,'<strong>'+money(n)+'</strong>');

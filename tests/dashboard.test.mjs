@@ -1,0 +1,82 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {database} from './db.mjs';
+test('010 dashboards agree with the ledger',async t=>{
+  const x=await database(false,true), {db,act,view,desk,save,login,client,branch,team,list,board}=x;
+  t.after(()=>db.close());
+  const officer=(await desk('setup')).officers[0].id, today=(await view()).today;
+  const on=n=>{const d=new Date(today+'T12:00:00Z');d.setUTCDate(d.getUTCDate()+n);return d.toISOString().slice(0,10)};
+  await save('group',{id:team,officer});
+  await save('group',{branch,name:'Other',weekday:'5'});
+  const other=(await view()).groups.find(g=>g.name==='Other').id;
+  await save('member',{team:other,name:'Zed',reference:'Z1',phone:'1',existing:'true'});
+  const zed=(await view(null,'Z1')).clients[0].id;
+  // The admin records it, and the group's officer gets the credit.
+  await save('entry',{client,saving:'4000',source:'shop'});
+  await save('entry',{client:zed,saving:'300',source:'shop'});
+  await save('order',{client,item:'Fridge',price:'10000',weekly:'1000'});
+  await save('approve',{id:(await view()).requests[0].id});
+  await act('import',{rows:[{ref:'L1',client:'Z1',item:'Bed',balance:'2500',weekly:1000,arrears:500,nextDue:on(7)}]});
+  let d=await board();
+  assert.deepEqual([d.saved,d.saved_ever,d.savings_balance,d.members,d.eligible,d.groups_active,d.issued,d.issued_value,d.issued_today],[4300,4300,800,2,1,2,1,10000,10000]);
+  assert.deepEqual([d.officers[0].saved,d.officers[0].value,d.officers[0].orders_today,d.officers[0].issued_value],[4000,10000,1,10000]);
+  assert.deepEqual(d.care.rows.map(r=>[r.name,r.bucket]),[['Zed','arrears'],['Amina Wanjiku','week']]);
+  assert.equal((await board({officer})).care.total,1);
+  assert.equal((await board({issued_from:on(1)})).care.total,0);
+  // Expected on any day: 9 instalments, the last one smaller. Zed owes 500 arrears + 1000 + 1000.
+  await db.exec("update pv.loans set first_due=pv.today() where item='Fridge'");
+  const expected=async day=>(await board({expected:on(day)})).expected;
+  assert.deepEqual([await expected(0),await expected(1),await expected(7),await expected(14),await expected(21),await expected(56),await expected(63)],[1000,0,2000,2000,1000,250,0]);
+  assert.equal((await board({expected:on(0)})).expected_loans,1);
+  // Paying today keeps today's target. Advance payment lowers later days only once it is applied.
+  const loan=(await view(client)).loans[0].id;
+  await save('entry',{client,loan,payment:'1500'});
+  assert.equal(await expected(0),1000);
+  d=await board();
+  assert.deepEqual([d.repaid,d.interest,d.outstanding],[1500,Math.round(1000*1250/8250*100)/100,9750]);
+  assert.equal(d.officers[0].repaid,1500);
+  assert.equal(d.outstanding,(await list('loans',{status:'active'})).amount);
+  assert.equal(d.saved,(await list('accounting')).saved);
+  assert.equal(d.repaid,(await list('accounting')).repaid);
+  assert.equal((await board({to:on(-1)})).repaid,0);
+  // Clearing the loan earns all of its interest, and a reversal takes it back.
+  await db.exec("update pv.loans set first_due=pv.today()-70 where item='Fridge'");
+  await view(client);
+  await save('entry',{client,loan,payment:'6750'});
+  assert.equal((await view(client)).loans[0].balance,0);
+  assert.equal((await board()).interest,1250);
+  await save('reverse',{id:(await list('repayments')).rows.find(r=>r.amount===6750).id,reason:'x'});
+  d=await board();
+  assert.deepEqual([d.repaid,d.interest],[1500,Math.round(1500*1250/8250*100)/100]);
+  // A small final instalment left from last week is in arrears on the next meeting day; one falling today is not.
+  const label=async()=>[(await board()).care.rows.find(r=>r.name==='Zed').bucket,(await list('arrears',{search:'Zed'})).rows[0].bucket];
+  await db.exec("update pv.loans set opening_arrears=0,opening=250,balance=250,first_due=pv.today()-7 where item='Bed'");
+  assert.deepEqual(await label(),['arrears','arrears']);
+  await db.exec("update pv.loans set first_due=pv.today() where item='Bed'");
+  assert.deepEqual(await label(),['today','today']);
+  await db.exec("update pv.loans set first_due=pv.today()+3 where item='Bed'");
+  assert.deepEqual(await label(),['week','week']);
+  // The officer sees only their own work.
+  await login('officer');
+  await save('entry',{client,loan,payment:'200',saving:'100'});
+  await save('entry',{client,saving:'60'});
+  d=await board();
+  assert.deepEqual(d.mine,{savings:2,savings_amount:160,repayments:1,repayments_amount:200});
+  assert.deepEqual([d.members,d.groups,d.active,d.saved,d.repaid,d.issued_today],[1,1,1,4000,1500,10000]);
+  assert.deepEqual(d.my_groups.map(g=>[g.name,g.members,g.savings,g.saved_today,g.repaid_today]),[['Umoja',1,500,4000,1500]]);
+  assert.deepEqual(d.my_loans.map(l=>[l.name,l.balance,l.value]),[['Amina Wanjiku',6750,10000]]);
+  for(const k of ['officers','stock_value']) assert.equal(k in d,false);
+  await login('assistant');
+  d=await board();
+  assert.equal(d.members,2);
+  assert.equal('officers' in d,false);
+  await db.exec("insert into auth.users(id,email) values(gen_random_uuid(),'other@test')");
+  await login('other');
+  await assert.rejects(board(),/Active staff/);
+  await db.exec("select public.pv_register('Other','Alex','test-key')");
+  d=await board();
+  assert.deepEqual([d.members,d.saved_ever,d.outstanding,d.care.total,d.officers.length],[0,0,0,0,0]);
+  await db.exec('set role anon');
+  await assert.rejects(board(),/permission denied/);
+  await db.exec('reset role');
+});
