@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#103f6b">
+  <title>Planet Victory</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand"><span class="mark" aria-hidden="true"></span>Planet Victory</div>
+    <nav id="nav" aria-label="Main"></nav>
+    <div id="identity"></div>
+  </header>
+  <main>
+    <div id="status" role="status"></div>
+    <section id="screen"></section>
+  </main>
+  <dialog aria-labelledby="title">
+    <form id="editor">
+      <div class="row"><h2 id="title"></h2><button class="plain" type="button" id="close" aria-label="Close">×</button></div>
+      <div id="fields"></div>
+      <div id="error" role="alert"></div>
+      <button id="submit">Save</button>
+    </form>
+  </dialog>
+</body>
+</html>

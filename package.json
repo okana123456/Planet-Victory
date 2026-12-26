@@ -1,0 +1,13 @@
+{
+  "name": "planet-victory",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/ledger.test.mjs",
+    "demo": "node tests/demo.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.4",
+    "playwright-core": "1.66.1"
+  }
+}

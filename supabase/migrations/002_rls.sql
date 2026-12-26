@@ -1,0 +1,10 @@
+begin;
+alter table pv.branches enable row level security;
+alter table pv.staff enable row level security;
+alter table pv.groups enable row level security;
+alter table pv.clients enable row level security;
+alter table pv.loans enable row level security;
+alter table pv.entries enable row level security;
+alter table pv.events enable row level security;
+alter table pv.requests enable row level security;
+commit;
