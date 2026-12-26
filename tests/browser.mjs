@@ -65,10 +65,7 @@ try {
   assert.equal(calls.filter(path=>path==='/rest/v1/rpc/pv_prepare_business').length,2);
   assert.equal(calls.includes('/rest/v1/rpc/pv_register'),false);
   await registration.getByText('Grace · Super admin').waitFor({state:'attached'});
-  await registration.getByRole('heading',{name:'Dashboard'}).waitFor();
-  await registration.getByRole('button',{name:'Open navigation'}).click();
-  await registration.locator('nav').getByRole('button',{name:'Active Loans',exact:true}).click();
-  await registration.getByText(/Run the Planet Victory operations SQL/).waitFor();
+  await registration.getByText(/Run 007_matching_forms.sql/).waitFor();
   assert.equal(await registration.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   const ticket='11111111-1111-4111-8111-111111111111';
   await registration.evaluate(()=>sessionStorage.clear());
@@ -94,13 +91,12 @@ try {
   await nav('Members');
   await click('View account');
   await page.getByText('KSh 8,250',{exact:true}).first().waitFor();
-  await click('Repayment');
-  await page.locator('select[name=loan]').selectOption({index:1});
-  await page.locator('input[name=amount]').fill('1200');
-  await click('Submit for approval');
-  await page.getByText('Submitted for super admin approval.').waitFor();
+  await click('Record payment and savings');
+  await page.locator('input[name=payment]').fill('1200');
+  await click('Post to account');
+  await page.getByText('Posted to the member account.').waitFor();
   await page.setViewportSize({width:375,height:780});
-  for(const label of ['Approvals (1)','Groups','Staff & Permissions','Dashboard','Collection Sheet','Savings','Repayments','Active Loans','Due & Arrears','Loan Calculator','Inventory','Suppliers','Purchases','Orders','Remittances','M-Pesa Payments','Expenses','Accounting','Reports','Excess & Charges','Settings','Audit Log','Members']){
+  for(const label of ['Approvals (0)','Groups','Staff & Permissions','Dashboard','Collection Sheet','Savings','Repayments','Active Loans','Due & Arrears','Loan Calculator','Inventory','Suppliers','Purchases','Orders','Remittances','M-Pesa Payments','Expenses','Accounting','Reports','Excess & Charges','Settings','Audit Log','Members']){
     await nav(label);
     await page.getByText('Loading…').waitFor({state:'hidden'});
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,label);
@@ -115,7 +111,7 @@ try {
   await page.getByRole('button',{name:'Copy invitation link'}).waitFor();
   await nav('Members');
   await click('View account');
-  await click('New loan');
+  await click('Loan for other item');
   await page.locator('input[name=item]').fill('Chair');
   await page.locator('input[name=price]').fill('10000');
   await page.locator('input[name=weekly]').fill('1000');
@@ -125,9 +121,8 @@ try {
   await page.locator('select[name=team]').selectOption({index:1});
   await page.getByLabel('Savings for Amina Wanjiku').fill('50');
   await page.getByLabel('Repayment for Amina Wanjiku Refrigerator').fill('500');
-  await click('Submit for approval');
-  await page.getByText('2 entries sent for super admin approval.').waitFor();
-  await page.getByRole('heading',{name:'Pending approvals'}).waitFor();
+  await click('Save collections');
+  await page.getByText('2 entries posted to member accounts.').waitFor();
   assert.deepEqual(errors,[]);
   console.log('Desktop and mobile workflows passed.');
 } finally { await browser.close(); }

@@ -17,7 +17,7 @@ async function send(path,body,auth=false) {
   const response=await fetch((demo?'':host)+path,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
   const data=await response.json().catch(()=>null);
   if(!response.ok) {
-    const error=Error(data?.message||data?.msg||'Unable to complete this request.');
+    const error=Error(data?.code==='23505'?'This record already exists. Check the name or reference.':data?.message||data?.msg||'Unable to complete this request.');
     error.code=data?.code;
     throw error;
   }

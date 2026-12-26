@@ -43,7 +43,7 @@ input[type=search] { width:min(100%,330px) }
 input[type=checkbox] { width:auto; display:inline-block; min-height:0; margin-right:9px }
 label { display:block; margin:14px 0; font-size:14px; font-weight:600 }
 label input,label select,label textarea { margin-top:5px; font-weight:400 }
-dialog { width:min(480px,94vw); max-height:90dvh; color:inherit; padding:24px }
+dialog { width:min(560px,94vw); max-height:90dvh; color:inherit; padding:24px }
 dialog::backdrop { background:#09264388 }
 #submit,.login button { width:100% }
 .login { margin:7vh auto; max-width:430px; padding:32px }
@@ -104,3 +104,9 @@ dialog::backdrop { background:#09264388 }
   .pair { grid-template-columns:1fr; gap:0 }
 }
 @media(max-width:380px) { .workspace .mark { display:none } }
+h3 { font-size:15px; margin:22px 0 0; padding-top:16px; border-top:1px solid var(--line) }
+.item-row { background:#f3f7fa; border-radius:10px; padding:4px 14px 10px; margin:10px 0 }
+.item-row:only-child [data-remove] { display:none }
+dialog .pair { align-items:end }
+dialog .pair label { margin:8px 0 }
+[hidden] { display:none!important }

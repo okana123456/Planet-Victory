@@ -8,6 +8,14 @@ Run only `supabase/migrations/005_operations.sql` in the Planet Victory SQL Edit
 
 The super admin can add a branch and invite an employee under Staff & Permissions. Copy the 48-hour invitation link and send it to the intended employee. They must use the invited email when setting a password. Existing Supabase logins can be linked separately. The collection sheet sends one request per contribution for approval. The group report and collection sheet download as CSV. M-Pesa entries are manually recorded receipts. Matching compares the group and amount and does not post loan repayments.
 
+## Matching forms upgrade
+
+After 005 and 006, run `supabase/migrations/007_matching_forms.sql` once, then publish `app.js`, `connection.js` and `style.css`. The transaction backs up the affected tables to `pv_backup_007` and stops if any existing record differs. The previous app files keep working on the upgraded database. The app shows a notice until 007 has run. Admin savings, repayments and charges post immediately. Loan applications still need **Issue loan**. A posted saving, repayment or charge is corrected with **Reverse** on the member account, then entered again. Lending rules are edited under Settings and apply to new applications only.
+
+## Officer assignments
+
+Run `supabase/migrations/008_officer_assignments.sql` after 007. Officers then see only the groups where they are the assigned loan officer, with those members, loans, payments and requests. Its result lists every active group and flags those without an officer. Assign them under Groups > Edit. Orders and Inventory show only to staff with a related permission.
+
 ## Local sample and tests
 
 Use Node 24 and run `npm install`, then `npm test`. Run `npm run demo` and open http://127.0.0.1:4173/ for the sample workspace. This server uses an in-memory database and resets on restart. With a fresh demo running, `node tests/browser.mjs` checks the main workflow in Chrome.
@@ -22,4 +30,4 @@ Use Node 24 and run `npm install`, then `npm test`. Run `npm run demo` and open 
 
 ## Accounting
 
-The 30% deposit and 5% processing fee both come from available savings. The fee is posted to charges. The deposit reduces the loan principal. Flat interest is calculated on the full price using 5% per month divided by four, multiplied by price divided by weekly instalment. The 48-week limit uses the full price plus interest, as in Prime Braidox. Weekly collections start on the next group meeting day. Extra payments remain in the client's excess account until due. The system applies credit to the oldest due loan first. The current dashboard displays up to 25 clients at a time and up to 50 pending requests.
+The 30% deposit and 5% processing fee both come from available savings. The fee is posted to charges. The deposit reduces the loan principal. Flat interest is calculated on the full price using 5% per month divided by four, multiplied by price divided by weekly instalment. The 48-week limit uses the full price plus interest, as in Prime Braidox. Weekly collections start on the next group meeting day. Extra payments remain in the client's excess account until due. The system applies credit to the oldest due loan first. The member list displays up to 25 clients at a time and up to 50 pending requests.

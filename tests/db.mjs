@@ -2,7 +2,7 @@ import {PGlite} from '@electric-sql/pglite';
 import {pgcrypto} from '@electric-sql/pglite/contrib/pgcrypto';
 import {readFileSync} from 'node:fs';
 
-export async function database(empty=false) {
+export async function database(empty=false,upgraded=false) {
   const db = new PGlite({extensions:{pgcrypto}});
   await db.exec(`
     create role authenticated;
@@ -38,7 +38,11 @@ export async function database(empty=false) {
   const client=(await view()).clients[0].id;
   const approve=async()=>act('approve',{id:(await view()).requests[0].id});
   await db.exec(readFileSync('supabase/migrations/005_operations.sql','utf8'));
+  const upgrade=()=>db.exec(readFileSync('supabase/migrations/007_matching_forms.sql','utf8'));
+  const assign=()=>db.exec(readFileSync('supabase/migrations/008_officer_assignments.sql','utf8'));
+  if(upgraded) {await upgrade();await assign();}
+  const save=(operation,data,token=crypto.randomUUID())=>call('select public.pv_save($1,$2,$3) data',[operation,data,token]);
   const desk=(section,group=null,page=0,term='')=>call('select public.pv_desk($1,$2,$3,$4) data',[section,group,page,term]);
   const work=(operation,data,token=crypto.randomUUID())=>call('select public.pv_work($1,$2,$3) data',[operation,data,token]);
-  return {db,view,act,login,client,approve,team,branch,desk,work};
+  return {db,view,act,login,client,approve,team,branch,desk,work,save,upgrade,assign};
 }
