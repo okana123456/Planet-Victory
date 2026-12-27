@@ -137,9 +137,9 @@ try {
   await click('Enter old loan');
   const old=page.locator('dialog');
   const input=name=>old.locator('[name='+name+']');
-  await old.getByRole('searchbox').fill('0700000000');
+  await old.getByRole('searchbox').fill('  aMINA    wANJIKU ');
   await old.getByRole('button',{name:/Amina Wanjiku/}).click();
-  await input('item').fill('Sofa');
+  await input('item').fill('   Sofa   Set  ');
   await input('balance').fill('1432.76');
   await input('weekly').fill('300');
   assert.equal(await input('issued').getAttribute('max'),today);
@@ -156,6 +156,7 @@ try {
   await input('arrears').fill('75');
   await click('Review loan');
   await old.getByText('KSh 1,432.76',{exact:true}).waitFor();
+  await old.getByText(/Sofa Set/).waitFor();
   await old.getByText('Original issue date',{exact:true}).waitFor();
   assert.equal(await old.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
   await click('Edit details');
@@ -168,6 +169,12 @@ try {
   await click('View account');
   await click('Enter old loan');
   await old.getByText('Amina Wanjiku',{exact:true}).waitFor();
+  await input('item').fill('  SOFAset  ');
+  await input('balance').fill('1000');
+  await input('weekly').fill('200');
+  await click('Review loan');
+  await old.getByText(/already has a loan for this item/).waitFor();
+  await click('Edit details');
   await input('item').fill('Bed');
   await input('balance').fill('1000');
   await input('weekly').fill('200');

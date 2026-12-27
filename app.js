@@ -23,6 +23,8 @@ const pair = (...parts) => '<div class="pair">'+parts.join('')+'</div>';
 const heading = text => '<h3>'+text+'</h3>';
 const tick = (name,label,on=false,attrs='') => `<label><input type="checkbox" name="${name}" value="true" ${on?'checked':''} ${attrs}>${label}</label>`;
 const same = list => list.map(x=>[x,x]);
+const cleanName=value=>String(value??'').replace(/\s+/gu,' ').trim();
+const nameKey=value=>cleanName(value).replaceAll(' ','').toLowerCase();
 const details = (...parts) => parts.filter(Boolean).map(esc).join(' · ');
 const amount = (name,label) => field(name,label,'number','min="0.01" step="0.01"');
 const select = (name,label,options) => `<label>${label}<select name="${name}" required><option value="">Select</option>${options.map(([id,text])=>`<option value="${esc(id)}">${esc(text)}</option>`).join('')}</select></label>`;
@@ -90,7 +92,7 @@ function range(f) {
   return {today:[state.today,state.today],yesterday:[at(1),at(1)],week:[at(6),state.today],month:[at(0,0,true),state.today],last:[at(0,1,true),at(1,0,true)],
     quarter:[at(0,3),state.today],custom:[f.from,f.to]}[f.period]||['',''];
 }
-const query$=(f=filter())=>{const [from,to]=range(f);return {from,to,group:f.group,officer:f.officer,status:f.status,search:f.search,page:f.page}};
+const query$=(f=filter())=>{const [from,to]=range(f);return {from,to,group:f.group,officer:f.officer,status:f.status,search:cleanName(f.search),page:f.page}};
 const periodBar=f=>`<div class="chips">${periods.map(([id,name])=>`<button type="button" class="${(f.period||'')===id?'on':''}" data-do="period" data-id="${id}">${name}</button>`).join('')}${
   f.period==='custom'?`<input type="date" id="from" aria-label="From date" value="${esc(f.from)}" max="${state.today}"><input type="date" id="to" aria-label="To date" value="${esc(f.to)}" max="${state.today}">`:''}</div>`;
 const manyBranches=()=>admin()&&state.branches.length>1;
@@ -275,7 +277,7 @@ function readItems(rows) {
   return rows.map(row=>{
     const cost=number(find(row,'buyingprice','costperunit','buying','cost')), price=number(find(row,'loanpriceperunit','loanprice','sellingprice','selling','loan'));
     const stock=number(find(row,'stock','qty','quantity','units')), level=number(find(row,'reorderlevel','reorder','minimum'));
-    const item={name:find(row,'name','itemname','item','asset','product','description'),category:find(row,'category','type')||'Other',stock:String(stock||0),cost:cost===''||cost===null?'':cost.toFixed(2),price:price?price.toFixed(2):'',reorder_level:String(level===''||level===null?5:level)};
+    const item={name:cleanName(find(row,'name','itemname','item','asset','product','description')),category:find(row,'category','type')||'Other',stock:String(stock||0),cost:cost===''||cost===null?'':cost.toFixed(2),price:price?price.toFixed(2):'',reorder_level:String(level===''||level===null?5:level)};
     const problem=!price?'Loan price is missing':cost===null?'Check the buying price':stock===null||!Number.isInteger(Number(item.stock))?'Check the quantity':!Number.isInteger(Number(item.reorder_level))?'Check the reorder level':'';
     return {item,problem};
   }).filter(r=>r.item.name);
@@ -914,7 +916,7 @@ function nextMeeting(weekday) {
 function oldLoanPicker() {
   show('old_loan','','Enter old loan',`
     <label>Find member<input type="search" id="oldSearch" placeholder="Name, phone, ID or reference" autocomplete="off"></label>
-    ${choices$('oldGroup','All groups',state.groups.map(g=>[g.id,g.name]),'')}
+    ${choices$('oldGroup','All groups',groupOptions(),'')}
     <div id="oldMatches" aria-live="polite"></div>
     ${admin()?btn('import','Paste rows from Excel or staff'):''}`);
   $('submit').hidden=true;
@@ -924,7 +926,7 @@ function oldLoanPicker() {
     const current=++serial;
     results.textContent='Searching…';
     try {
-      const data=await list('members',{status:'active',search:input.value.trim(),group:group.value,page:pageNo});
+      const data=await list('members',{status:'active',search:cleanName(input.value),group:group.value,page:pageNo});
       if(current!==serial||!results.isConnected) return;
       results.innerHTML=data.rows.map(m=>`<button type="button" class="old-member"><strong>${esc(m.name)}</strong><small>${oldLoanMember(m)}</small></button>`).join('')||
         '<p class="muted">No active members found. Try another name or group.</p>';
@@ -945,14 +947,15 @@ function oldLoanPicker() {
   search();
 }
 function oldLoanForm(member) {
-  const matching=state.groups.filter(g=>g.name===member.team);
-  const group=state.groups.find(g=>g.id===member.team)||(matching.length===1?matching[0]:null);
+  const matching=state.groups.filter(g=>nameKey(g.name)===nameKey(member.team));
+  const group=state.groups.find(g=>g.id===(member.group_id||member.team))||(matching.length===1?matching[0]:null);
   const tomorrow=new Date(Date.parse(state.today)+86400000).toISOString().slice(0,10);
   const suggested=group?nextMeeting(group.weekday):'';
   const reference='OLD-'+crypto.randomUUID().slice(0,12).toUpperCase();
   const amountField=(name,label)=>must(name,label,'','number','min="0.01" step="0.01" inputmode="decimal" placeholder="0.00"');
   const identity=`<div class="old-identity"><strong>${esc(member.name)}</strong><small>${oldLoanMember(member)}</small></div>`;
-  const body=identity+must('item','Item','', 'text','placeholder="e.g. Sofa"')+
+  const body=identity+must('item','Product name','', 'text','placeholder="e.g. Sofa set"')+
+    '<small>Type the product as written on the old loan. Inventory can be added later.</small>'+
     pair(amountField('balance','Balance left (KSh)'),amountField('weekly','Weekly payment (KSh)'))+
     (setup.loan_dates?opt('issued','Original issue date (optional)','','date','max="'+state.today+'"')+
       '<small>Use today or an earlier date. Leave blank if unknown.</small>':'')+
@@ -996,7 +999,7 @@ function oldLoanForm(member) {
       return;
     }
     const values=Object.fromEntries(new FormData(form));
-    row={ref:values.ref.trim()||reference,client:member.reference,item:values.item.trim(),
+    row={ref:values.ref.trim()||reference,client:member.reference,item:cleanName(values.item),
       balance:values.balance,weekly:values.weekly,arrears:values.arrears||'0',nextDue:values.nextDue};
     if(values.issued) {
       if(values.issued>state.today) throw Error('The issue date cannot be in the future.');
@@ -1008,7 +1011,7 @@ function oldLoanForm(member) {
     if(![row.balance,row.weekly,row.arrears].every(v=>/^\d{1,12}(\.\d{1,2})?$/.test(v))) throw Error('Use amounts with up to two decimal places.');
     if(Number(row.arrears)>Number(row.balance)) throw Error('Arrears cannot exceed the balance left.');
     if(row.nextDue<=state.today) throw Error('Choose a payment date after today.');
-    const sameItem=existing.split(', ').some(item=>item.toLowerCase()===row.item.toLowerCase());
+    const sameItem=existing.split(', ').some(item=>nameKey(item)===nameKey(row.item));
     review.innerHTML=`<div class="quote"><small>Balance to carry forward</small><strong>${money(row.balance)}</strong></div>
       ${line('Item',esc(row.ref),esc(row.item))}
       ${line('Weekly payment','',money(row.weekly))}
@@ -1070,7 +1073,7 @@ function importRows(text) {
     if(issued&&(!/^\d{4}-\d\d-\d\d$/.test(issued)||issued>state.today)) throw Error('Check the issue date on row '+(index+1)+'. Use today or earlier.');
     if(nextDue<=state.today) throw Error('Next payment must be after today on row '+(index+1)+'.');
     if(Number(arrears)>Number(balance)) throw Error('Arrears exceed the balance on row '+(index+1)+'.');
-    return {ref,client,item,balance,weekly,arrears,nextDue,...(issued?{issued}:{})};
+    return {ref,client,item:cleanName(item),balance,weekly,arrears,nextDue,...(issued?{issued}:{})};
   });
   if(new Set(rows.map(r=>r.ref)).size!==rows.length) throw Error('Duplicate loan reference.');
   return rows;
@@ -1093,6 +1096,9 @@ form.onsubmit=async event=>{
   if(id) data.id=id;
   if(['entry','charge'].includes(action)) data.client=profile.client.id;
   collect?.(data);
+  if(['client','group','item'].includes(action)) data.name=cleanName(data.name);
+  if(action==='loan') data.item=cleanName(data.item);
+  if(action==='purchase') data.lines.forEach(item=>{if(item.name) item.name=cleanName(item.name)});
   if(action==='match') data.remittance=id;
   const selected=profile?.client.id;
   $('error').textContent='';
