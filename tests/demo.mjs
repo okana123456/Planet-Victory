@@ -5,6 +5,7 @@ import {database} from './db.mjs';
 const {db,act,approve,client,desk,work,save,list,run,board}=await database(false,true);
 await db.exec(readFileSync('supabase/migrations/011_loan_dates.sql','utf8'));
 await db.exec(readFileSync('supabase/migrations/012_name_matching.sql','utf8'));
+await db.exec(readFileSync('supabase/migrations/013_duplicate_protection.sql','utf8'));
 await act('saving',{client,amount:4500,source:'shop'});
 await approve();
 await act('loan',{client,item:'Refrigerator',price:10000,weekly:1000});
@@ -43,6 +44,12 @@ createServer(async (req,res)=>{
     } else if(req.url==='/rest/v1/rpc/pv_do'){
       const {operation,data}=JSON.parse(body);
       res.end(JSON.stringify(await run(operation,data,token)));
+    } else if(req.url==='/rest/v1/rpc/pv_receipt'){
+      res.end(JSON.stringify((await db.query('select public.pv_receipt($1) data',[token])).rows[0].data));
+    } else if(req.url==='/rest/v1/rpc/pv_review'){
+      const {request_id,imports,member,entry}=JSON.parse(body);
+      const result=await db.query('select public.pv_review($1,$2,$3,$4) data',[request_id,imports,member,entry]);
+      res.end(JSON.stringify(result.rows[0].data));
     } else if(req.url==='/rest/v1/rpc/pv_save'){
       const {operation,data}=JSON.parse(body);
       await save(operation,data,token);

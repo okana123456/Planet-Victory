@@ -15,10 +15,12 @@ async function send(path,body,auth=false) {
   if(!demo) headers.apikey=key;
   if(auth&&!demo) headers.Authorization='Bearer '+session.access_token;
   const response=await fetch((demo?'':host)+path,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
-  const data=await response.json().catch(()=>null);
+  if(response.status===204) return null;
+  const data=await response.json();
   if(!response.ok) {
     const error=Error(data?.code==='23505'?'This record already exists. Check the name or reference.':data?.message||data?.msg||'Unable to complete this request.');
     error.code=data?.code;
+    error.rejected=response.status>=400&&response.status<500&&![401,408,429].includes(response.status);
     throw error;
   }
   return data;

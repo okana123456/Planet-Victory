@@ -223,8 +223,7 @@ try {
   await click('Paste rows from Excel or staff');
   await input('rows').fill(prepared);
   await click('Review import');
-  await click('Confirm import');
-  await old.locator('#error').getByText(/duplicate|already exists/i).waitFor();
+  await old.locator('#error').getByText(/reference already exists/i).waitFor();
   await page.keyboard.press('Escape');
   await nav('Members');
   await click('Register member');
@@ -234,6 +233,61 @@ try {
   await old.locator('[name=existing]').uncheck();
   assert.equal(await old.locator('[name=received]').isVisible(),true);
   await page.keyboard.press('Escape');
+  // A lost response after the server committed must survive a full reload.
+  await nav('Groups');
+  await click('New group');
+  await input('name').fill('Coastal Team');
+  await input('weekday').selectOption('3');
+  const sent=[];
+  await page.route('**/rpc/pv_save',async route=>{
+    sent.push(route.request().postDataJSON().token);
+    const response=await route.fetch();
+    assert.equal(response.ok(),true);
+    await route.abort();
+  });
+  await click('Save');
+  await page.locator('#pending').getByText(/Checking whether/).waitFor();
+  assert.equal(await page.evaluate(()=>Object.keys(localStorage).filter(k=>k.startsWith('pv:pending:')).length),1);
+  await page.unroute('**/rpc/pv_save');
+  await page.reload();
+  await page.getByText('Saved successfully.').waitFor();
+  await page.locator('#pending').waitFor({state:'hidden'});
+  await nav('Groups');
+  await page.getByText('Coastal Team').waitFor();
+  assert.equal(sent.length,1);
+  await click('New group');
+  await input('name').fill('West Team');
+  await input('weekday').selectOption('4');
+  await page.context().setOffline(true);
+  await click('Save');
+  await page.locator('#pending').getByText(/Waiting for a connection/).waitFor();
+  const offlineToken=await page.evaluate(()=>JSON.parse(localStorage.getItem(Object.keys(localStorage).find(k=>k.startsWith('pv:pending:')))).args.token);
+  await page.route('**/rpc/pv_save',async route=>{
+    sent.push(route.request().postDataJSON().token);
+    await route.continue();
+  });
+  await page.context().setOffline(false);
+  await page.locator('#pending').waitFor({state:'hidden'});
+  await page.getByText('West Team').waitFor();
+  assert.equal(sent.at(-1),offlineToken);
+  await page.unroute('**/rpc/pv_save');
+  await nav('Members');
+  async function registerOldMember(name,id) {
+    await click('Register member');
+    await input('existing').check();
+    await input('name').fill(name);
+    await input('national_id').fill(id);
+    await input('phone').fill('0711000001');
+    await input('team').selectOption({index:1});
+    await old.getByRole('button',{name:'Register member',exact:true}).click();
+  }
+  await registerOldMember('First member','0088-99');
+  await page.getByText('Saved successfully.').waitFor();
+  await registerOldMember('Second member','00 88 99');
+  await old.getByText(/This ID is already registered/).waitFor();
+  await old.getByRole('button',{name:'Open member'}).click();
+  await page.locator('#screen').getByRole('heading',{name:'First member'}).waitFor();
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   assert.deepEqual(errors,[]);
   console.log('Desktop and mobile workflows passed.');
 } finally { await browser.close(); }

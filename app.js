@@ -36,6 +36,131 @@ function status(message='',bad=false) {
   $('status').textContent=message;
   $('status').className=bad?'bad':'';
 }
+// Keep only unconfirmed submissions, scoped to the signed-in business and employee.
+const queuePrefix=()=>state?.staff.id?'pv:pending:'+state.staff.business+':'+state.staff.id+':':'';
+const queued=()=>{
+  const prefix=queuePrefix();
+  if(!prefix) return [];
+  return Object.keys(localStorage).filter(key=>key.startsWith(prefix))
+    .map(key=>({key,...JSON.parse(localStorage.getItem(key))}));
+};
+const pendingMessage='Checking whether this was saved. Your phone will retry automatically when connected.';
+function renderPending() {
+  const panel=$('pending');
+  panel.hidden=true;
+  panel.replaceChildren();
+  if(!queuePrefix()) return;
+  const items=queued();
+  if(!items.length) return;
+  panel.hidden=false;
+  panel.innerHTML=items.map(item=>line(esc(item.label),
+    item.error?esc(item.error):navigator.onLine?pendingMessage:'Waiting for a connection. Saved on this device.',
+    item.error?btn('acknowledge','Dismiss',item.args.token):btn('retry','Check now'))).join('');
+}
+async function submitQueued(method,args,label) {
+  const prefix=queuePrefix();
+  if(!prefix) throw Error('Sign in again before saving.');
+  const key=prefix+args.token;
+  const item={method,args,label};
+  if(queued().some(x=>!x.error)) throw Error('A previous save is still being checked. Wait for confirmation before entering it again.');
+  try {localStorage.setItem(key,JSON.stringify(item))}
+  catch {throw Error('This device could not store the submission. Free up space or allow site storage and try again.')}
+  try {
+    await rpc(method,args);
+    localStorage.removeItem(key);
+    return true;
+  } catch(error) {
+    if(error.rejected) {
+      localStorage.removeItem(key);
+      throw error;
+    }
+    renderPending();
+    return false;
+  }
+}
+let checking=false;
+async function recoverSaves() {
+  if(checking||busy||!queuePrefix()||!navigator.onLine) return;
+  const prefix=queuePrefix();
+  const items=queued().filter(item=>!item.error);
+  if(!items.length) return;
+  checking=true;
+  let saved=0;
+  try {
+    for(const item of items) {
+      if(prefix!==queuePrefix()||!localStorage.getItem(item.key)) break;
+      try {
+        const confirmed=await rpc('pv_receipt',{token:item.args.token});
+        if(prefix!==queuePrefix()||!localStorage.getItem(item.key)) break;
+        if(!confirmed) await rpc(item.method,item.args);
+        localStorage.removeItem(item.key);
+        saved++;
+      } catch(error) {
+        if(!error.rejected) break;
+        // A definitive refusal can follow a retry from a second tab. Check the receipt again.
+        if(await rpc('pv_receipt',{token:item.args.token})) {
+          localStorage.removeItem(item.key);
+          saved++;
+        } else if(localStorage.getItem(item.key)) {
+          localStorage.setItem(item.key,JSON.stringify({...item,error:'Save refused. '+error.message}));
+        }
+      }
+    }
+    if(saved&&prefix===queuePrefix()) {
+      status(saved===1?'Saved successfully.':saved+' submissions saved.');
+      if(!dialog.open) await refresh(profile?.client.id);
+    }
+  } finally {
+    checking=false;
+    renderPending();
+  }
+}
+function checkSaves() {
+  if(queuePrefix()) recoverSaves().catch(showError);
+}
+window.addEventListener('online',checkSaves);
+window.addEventListener('storage',event=>{if(queuePrefix()&&event.key?.startsWith(queuePrefix())) renderPending()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden) checkSaves()});
+setInterval(checkSaves,15000);
+
+const matchIds=matches=>matches.map(x=>x.id).sort();
+function matchReview(matches,field) {
+  if(!matches.length) return '';
+  const rows=matches.map(x=>line(esc(x.item||'Account entry')+' · '+money(x.amount),
+    details(x.status==='pending'?'Waiting for approval':x.status==='active'?'Active loan':'Posted',dateLabel(x.day),x.reference,x.submitted),'')).join('');
+  return '<div class="quote"><strong class="warning">Possible duplicate</strong>'+rows+
+    (admin()?must(field,'Why is this a separate transaction?'):'<p>Ask the super admin to review these records.</p>')+'</div>';
+}
+let reviewed=[];
+async function reviewMember(data) {
+  const matches=await rpc('pv_review',{member:{name:data.name,phone:data.phone,team:data.team,national_id:data.national_id}});
+  const ids=matchIds(matches);
+  if(!ids.length) return true;
+  const exact=matches.some(x=>x.same_id);
+  if(!exact&&$('memberMatches')&&JSON.stringify(ids)===JSON.stringify(reviewed)) {
+    data.reviewed=ids;
+    return true;
+  }
+  reviewed=ids;
+  $('memberMatches')?.remove();
+  const rows=matches.map(x=>line(esc(x.name),details(x.reference,x.team,x.active?'Active':'Inactive',
+    x.same_id?'Same national ID':x.same_phone?'Same phone':'Same name'),btn('existing_member','Open member',x.id))).join('');
+  const needsReason=matches.some(x=>x.same_phone&&x.same_name)&&!data.national_id;
+  const note=exact?'This ID is already registered. Open the existing member.':
+    'Check these members. If this is a different person, confirm below.';
+  $('fields').insertAdjacentHTML('beforeend','<div id="memberMatches" class="quote"><strong class="warning">'+note+'</strong>'+rows+
+    (exact?'':needsReason?must('duplicate_reason','Why is this a different member?'):tick('distinct','I checked these are different people',false,'required'))+'</div>');
+  $('memberMatches').scrollIntoView({block:'nearest'});
+  return false;
+}
+async function reviewImports(rows) {
+  const matches=await rpc('pv_review',{imports:rows});
+  return matches.map((list,i)=>{
+    if(list.length) rows[i].reviewed=matchIds(list);
+    return matchReview(list,'reason_'+i);
+  });
+}
+
 const operations = [
   ['Dashboard','dashboard'],['Approvals','approvals'],['Groups','groups'],['Members','members'],['Collection Sheet','sheet'],
   ['Savings','savings'],['Repayments','repayments'],['Active Loans','loans'],['Due & Arrears','arrears'],
@@ -113,9 +238,9 @@ const tables={
       col('For',r=>'<strong>'+esc(r.name)+'</strong>'+small(details(r.reference,r.kind==='remittance'?'':r.team))),
       col('Details',r=>{
         const d=r.details;
-        if(r.kind==='loan') return esc(d.item)+small(money(d.weekly)+' weekly · '+d.weeks+' weeks · Loan balance '+money(d.opening))+small('Needs '+money(d.required)+' savings · Has <span class="'+(r.savings<d.required?'warning':'credit')+'">'+money(r.savings)+'</span>')+small(esc(d.note||''));
+        if(r.kind==='loan') return esc(d.item)+(d.possible_duplicate?badge('Possible duplicate','amber'):'')+small(money(d.weekly)+' weekly · '+d.weeks+' weeks · Loan balance '+money(d.opening))+small('Needs '+money(d.required)+' savings · Has <span class="'+(r.savings<d.required?'warning':'credit')+'">'+money(r.savings)+'</span>')+small(esc(d.note||''));
         if(r.kind==='remittance') return r.expected==null?'':'Expected '+money(r.expected)+' '+(Number(r.amount)===Number(r.expected)?badge('Matches','green'):badge('Differs by '+money(Math.abs(r.amount-r.expected)),'red'))+small(esc(d.note||''));
-        return esc({payment:r.loan_item||'Loan',charge:d.note,saving:{shop:'Shop deposit',mpesa:'M-Pesa'}[d.source]||'Meeting savings'}[r.kind])+(r.kind==='charge'?'':small(esc(d.note||'')));
+        return (d.possible_duplicate?badge('Possible duplicate','amber'):'')+esc({payment:r.loan_item||'Loan',charge:d.note,saving:{shop:'Shop deposit',mpesa:'M-Pesa'}[d.source]||'Meeting savings'}[r.kind])+(r.kind==='charge'?'':small(esc(d.note||'')));
       }),
       cash$('Amount','amount'),col('Submitted by',r=>esc(r.submitted)),
       col('',r=>!canDecide(r)?badge('Waiting','amber'):r.kind==='remittance'?acts(btn('decline','Reject',r.id),btn('confirm','Confirm received',r.id,'primary')):
@@ -484,7 +609,13 @@ function collection(data) {
     const submit=meeting.querySelector('button[type=submit]');
     submit.disabled=true;
     try {
-      await rpc('pv_save',{operation:'sheet',data:{team:sheetGroup,meeting:meeting.elements.meeting.value,rows},token});
+      const saved=await submitQueued('pv_save',{operation:'sheet',data:{team:sheetGroup,meeting:meeting.elements.meeting.value,rows},token},
+        group.name+' · '+dateLabel(meeting.elements.meeting.value)+' · '+rows.length+' collections');
+      if(!saved) {
+        meeting.querySelectorAll('input,select,button').forEach(input=>input.disabled=true);
+        status('Collections saved on this device. Check the status above.');
+        return;
+      }
       if(!admin()) page='approvals';
       sheetGroup='';
       await refresh();
@@ -514,6 +645,7 @@ function show(action,id,title,html,label='Save') {
   form.dataset.action=action;
   form.dataset.id=id;
   form.dataset.token=crypto.randomUUID();
+  reviewed=[];
   form.oninput=form.onchange=null;
   collect=null;
   dialog.showModal();
@@ -578,6 +710,12 @@ async function openForm(action,id) {
       '<div id="guarantorFields">'+heading('Guarantors')+'<div id="rows"></div><button type="button" class="secondary" id="add">Add second guarantor</button></div>'+
       (id?'':heading('Registration')+(admin()?tick('existing','Existing member with an old loan (registration already paid)'):'')+
         (fee?'<div id="registrationPayment">'+tick('received',money(fee)+' registration fee received',false,'required')+'</div>':'')),id?'Save':'Register member');
+    form.oninput=e=>{
+      if(['name','phone','national_id','team'].includes(e.target.name)) {
+        $('memberMatches')?.remove();
+        reviewed=[];
+      }
+    };
     const host=$('rows');
     const add=rowEditor(host,g=>pair(cell('name','Guarantor name',g.name),cell('national_id','National ID',g.national_id))+pair(cell('phone','Phone',g.phone,'tel'),cell('location','Location or village',g.location))+
       cellSelect('relationship','Relationship',same(relations),g.relationship||'Friend'),guarantors.length?guarantors:[{}]);
@@ -693,7 +831,11 @@ async function openForm(action,id) {
       (loans.length&&can('record_repayments')?choose('loan','Loan',loans.map(l=>[l.id,l.item+' · '+money(l.balance)+' balance · '+money(l.due)+' due']),loans[0].id,'')+cash('payment','Loan repayment (KSh)'):'')+
       (can('record_savings')?cash('saving','Savings (KSh)')+choose('source','Savings source',[['meeting','Group meeting · minimum '+money(setup.rules.min_saving)],['shop','Shop deposit']],'meeting'):'')+
       dateField()+opt('note','Note (optional)')+'<div id="quote" class="quote"></div>',admin()?'Post to account':'Submit for approval');
-    form.oninput=()=>{
+    form.oninput=e=>{
+      if(e?.target.name!=='duplicate_reason') {
+        $('entryMatches')?.remove();
+        reviewed=[];
+      }
       const n=k=>Number(form.elements[k]?.value||0);
       const l=loans.find(x=>x.id===form.elements.loan?.value);
       const now=l?Math.min(n('payment'),l.due):0;
@@ -846,6 +988,8 @@ async function refresh(selected=null) {
   }
   state=result;
   setup=extra;
+  renderPending();
+  checkSaves();
   profile=null;
   renderNavigation();
   screen.oninput=null;
@@ -987,7 +1131,10 @@ function oldLoanForm(member) {
   oldLoanSubmit=async again=>{
     if(!review.hidden) {
       if(!admin()) return;
-      await rpc('pv_action',{action:'import',payload:{rows:[row]},token:form.dataset.token});
+      if(row.reviewed) row.duplicate_reason=form.elements.reason_0.value;
+      const saved=await submitQueued('pv_action',{action:'import',payload:{rows:[row]},token:form.dataset.token},
+        member.name+' · '+row.item+' · '+money(row.balance));
+      if(!saved) {dialog.close();return}
       dialog.close();
       status('Saved '+money(row.balance)+' for '+member.name+'.');
       const selected=profile?.client.id;
@@ -1012,12 +1159,14 @@ function oldLoanForm(member) {
     if(Number(row.arrears)>Number(row.balance)) throw Error('Arrears cannot exceed the balance left.');
     if(row.nextDue<=state.today) throw Error('Choose a payment date after today.');
     const sameItem=existing.split(', ').some(item=>nameKey(item)===nameKey(row.item));
+    const matches=admin()?await reviewImports([row]):[];
     review.innerHTML=`<div class="quote"><small>Balance to carry forward</small><strong>${money(row.balance)}</strong></div>
       ${line('Item',esc(row.ref),esc(row.item))}
       ${line('Weekly payment','',money(row.weekly))}
       ${row.issued?line('Original issue date','',dateLabel(row.issued)):''}
       ${line('Next payment','',dateLabel(row.nextDue))}
       ${line('Arrears','Included in balance',money(row.arrears))}
+      ${matches[0]||''}
       ${sameItem?'<p class="warning">This member already has a loan for this item. Check the reference before saving.</p>':''}
       <div class="actions"><button type="button" class="secondary" id="oldEdit">Edit details</button>
       ${admin()?'<button type="submit" class="secondary" id="again">Save and add another</button>':'<button type="button" id="oldCopy">Copy for super admin</button>'}</div>`;
@@ -1036,7 +1185,7 @@ function oldLoanForm(member) {
   form.elements.namedItem('item').focus();
 }
 let oldLoanSubmit;
-function edit(action,id) {
+async function edit(action,id) {
   const branch=select('branch','Branch',state.branches.map(b=>[b.id,b.name]));
   const fields={
     branch:field('name','Branch name'),
@@ -1052,9 +1201,16 @@ function edit(action,id) {
         '<p class="muted">Use the date the item was handed over. Weekly payments start at the next group meeting. Past instalments may already be due.</p>':
         '<p>The loan starts today. The first payment falls on the next group meeting day.</p>');
   }
+  let matches=[];
+  if(action==='approve') {
+    matches=await rpc('pv_review',{request_id:id});
+    if(matches.length&&!admin()) throw Error('Possible duplicate. Ask the super admin to review this order.');
+    fields.approve+=matchReview(matches,'duplicate_reason');
+  }
   fields.invite=fields.staff.replace('Existing login email','Employee email')+'<p class="muted">Share the invitation link with this employee. It expires in 48 hours.</p>';
   const title=({staff:'Link existing login',invite:'Add employee',branch:'New branch',import:'Import existing loans',approve:'Confirm approval',reject:'Reject request'})[action];
   show(action,id,title,fields[action],({approve:'Confirm approval',reject:'Reject',import:'Review import'})[action]||'Save');
+  reviewed=matchIds(matches);
 }
 const report=r=>status(r.done+(r.skipped===undefined?' approved.':' items added.')+(r.skipped?' '+r.skipped+' already in the branch were skipped.':'')+(r.failed.length?' '+r.failed.length+' not completed: '+[...new Set(r.failed.map(f=>(f.name?f.name+': ':'')+f.message))].slice(0,3).join(' · '):''),Boolean(r.failed.length));
 async function approveSelected() {
@@ -1103,23 +1259,44 @@ form.onsubmit=async event=>{
   const selected=profile?.client.id;
   $('error').textContent='';
   try {
+    busy=true;
+    $('submit').disabled=true;
+    if(action==='client'&&!id&&navigator.onLine&&!await reviewMember(data)) return;
+    if(action==='approve'&&reviewed.length) data.reviewed=reviewed;
+    if(action==='entry'&&admin()&&navigator.onLine) {
+      const matches=await rpc('pv_review',{entry:data});
+      const ids=matchIds(matches);
+      if(ids.length&&JSON.stringify(ids)!==JSON.stringify(reviewed)) {
+        reviewed=ids;
+        $('entryMatches')?.remove();
+        $('fields').insertAdjacentHTML('beforeend','<div id="entryMatches">'+matchReview(matches,'duplicate_reason')+'</div>');
+        $('entryMatches').scrollIntoView({block:'nearest'});
+        return;
+      }
+      if(ids.length) data.reviewed=ids;
+    }
     if(action==='import') {
       if(data.rows) {
         batch=importRows(data.rows);
+        const matches=await reviewImports(batch);
         const total=batch.reduce((sum,r)=>sum+Math.round(Number(r.balance)*100),0);
         $('fields').innerHTML=`<p>${batch.length} loans · Total opening balance ${money(total/100)}</p>`+
-          batch.map(r=>line(esc(r.client+' · '+r.item),
+          batch.map((r,i)=>line(esc(r.client+' · '+r.item),
             esc(r.ref)+'<br>'+money(r.weekly)+' weekly · '+money(r.arrears)+' arrears<br>Next payment '+dateLabel(r.nextDue)+(r.issued?'<br>Issued '+dateLabel(r.issued):''),
-            '<strong>'+money(r.balance)+'</strong>')).join('');
+            '<strong>'+money(r.balance)+'</strong>')+matches[i]).join('');
         $('submit').textContent='Confirm import';
         return;
       }
+      batch.forEach((r,i)=>{if(r.reviewed) r.duplicate_reason=data['reason_'+i]});
       data.rows=batch;
     }
-    busy=true;
-    $('submit').disabled=true;
     if(officeActions.includes(action)) await rpc('pv_work',{operation:action,data,token});
-    else if(accountActions.includes(action)) await rpc('pv_action',{action,payload:data,token});
+    else if(action==='import'||['client','group','order','loan','entry','charge','approve','reject','allocate'].includes(action)) {
+      const method=action==='import'?'pv_action':'pv_save';
+      const args=action==='import'?{action,payload:data,token}:{operation:operationNames[action]||action,data,token};
+      const label=$('title').textContent+' · '+(data.name||data.item||profile?.client.name||dateLabel(state.today));
+      if(!await submitQueued(method,args,label)) {dialog.close();return}
+    } else if(accountActions.includes(action)) await rpc('pv_action',{action,payload:data,token});
     else if(!tableActions.includes(action)) await rpc('pv_save',{operation:operationNames[action]||action,data,token});
     let result;
     if(tableActions.includes(action)) result=await rpc('pv_do',{operation:action,data,token});
@@ -1153,9 +1330,20 @@ document.addEventListener('click',async event=>{
     document.body.classList.remove('menu-open');
     if(action==='register'||action==='signin') {
       login(action==='register');
+    } else if(action==='retry') {
+      await recoverSaves();
+    } else if(action==='acknowledge') {
+      const item=queued().find(x=>x.args.token===id&&x.error);
+      if(item) localStorage.removeItem(item.key);
+      renderPending();
+    } else if(action==='existing_member') {
+      dialog.close();
+      profileTab='overview';
+      await refresh(id);
     } else if(action==='logout') {
       await signOut();
       state=profile=null;
+      renderPending();
       login();
     } else if(action==='copy') {
       const link=location.origin+location.pathname+'#invite='+id;
@@ -1198,7 +1386,7 @@ document.addEventListener('click',async event=>{
     }
     else if(action==='match') await matchForm(action,id);
     else if(forms.includes(action)||tableActions.includes(action)) await openForm(action,id);
-    else edit(action,id);
+    else await edit(action,id);
   } catch(e) {showError(e)}
 });
 const invitation=location.hash.match(/^#invite=([a-f0-9-]{36})$/i);
