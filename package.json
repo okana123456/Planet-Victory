@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/ledger.test.mjs tests/forms.test.mjs tests/tabs.test.mjs tests/dashboard.test.mjs tests/loan-dates.test.mjs tests/name-matching.test.mjs",
+    "test": "node --test tests/ledger.test.mjs tests/forms.test.mjs tests/tabs.test.mjs tests/dashboard.test.mjs tests/loan-dates.test.mjs tests/name-matching.test.mjs tests/duplicate-protection.test.mjs",
     "demo": "node tests/demo.mjs"
   },
   "devDependencies": {

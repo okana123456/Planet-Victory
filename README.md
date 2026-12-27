@@ -32,6 +32,12 @@ Use **Enter old loan** for a running loan. Existing members have already paid re
 
 For new loans the super admin selects the issue date at approval. It defaults to today in Kenya and cannot be in the future. The first instalment follows on the next group meeting day. A backdated issue requires sufficient savings on that date and throughout the period since then.
 
+## Duplicate protection
+
+Run `supabase/migrations/013_duplicate_protection.sql` once after 012 in Planet Victory. It checks existing records, keeps a private backup in `pv_backup_013` and verifies the original records before committing. Confirm `records_unchanged = Verified` and `duplicate_protection_enabled = true` before publishing the browser update. If the installation fails, the transaction rolls back. To restore the previous functions and remove the new checks, use `supabase/rollback-duplicate-protection.sql` with the previous frontend. This keeps all records entered since installation.
+
+National IDs are compared across a business, including inactive members. Spaces and hyphens are ignored and leading zeros count. Group names are unique within a branch. Repeated old-loan references are blocked. The super admin can review matching pending or active loans and same-day payments and record a reason for a separate transaction. No posted entries are deleted.
+
 ## Local sample and tests
 
 Use Node 24 and run `npm install`, then `npm test`. Run `npm run demo` and open http://127.0.0.1:4173/ for the sample workspace. This server uses an in-memory database and resets on restart. With a fresh demo running, `node tests/browser.mjs` checks the main workflow in Chrome.
