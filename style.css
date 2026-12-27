@@ -159,3 +159,22 @@ td strong,td:not(.num) .badge { white-space:nowrap }
 }
 .inline { display:flex; align-items:center; gap:8px; margin:0; font-size:13px; font-weight:500 }
 .inline input { width:auto; min-height:38px; margin:0; padding:6px 10px; font-size:14px }
+/* Compact opening-balance entry, including small phone screens. */
+dialog:has([data-action="old_loan"]) { padding:18px; overflow-wrap:anywhere }
+[data-action="old_loan"] label { margin:10px 0 }
+[data-action="old_loan"] input,[data-action="old_loan"] select,[data-action="old_loan"] button { min-height:46px; max-width:100% }
+[data-action="old_loan"] input[type=search] { width:100% }
+[data-action="old_loan"] input[type=date] { min-width:0 }
+[data-action="old_loan"] .pair { gap:10px; grid-template-columns:repeat(2,minmax(0,1fr)) }
+[data-action="old_loan"] .pair label { margin:0 }
+[data-action="old_loan"] details { margin:12px 0 }
+[data-action="old_loan"] summary { color:var(--blue); cursor:pointer; padding:10px 0; font-weight:600; font-size:14px }
+[data-action="old_loan"] .actions,[data-action="old_loan"] .muted { margin:12px 0 }
+[data-action="old_loan"] .quote strong { display:block; font-size:24px }
+.old-identity small,.old-member small { display:block }
+#oldMatches { margin:12px 0; max-height:45dvh; overflow-y:auto }
+.old-member { width:100%; text-align:left; background:#f3f7fa; color:#16334d; margin:0 0 6px; padding:11px }
+.old-member:hover,.old-member:focus { background:#e0eef7 }
+@media(max-width:380px) {
+  [data-action="old_loan"] .pair { grid-template-columns:1fr }
+}

@@ -129,7 +129,7 @@ const tables={
     sheet:r=>({Number:r.number,Group:r.name,Code:r.code,Day:days[r.weekday-1],Chairman:r.chairman_name,'Chairman phone':r.chairman_phone,Secretary:r.secretary_name,Treasurer:r.treasurer_name,Officer:r.officer_name,Members:r.members,Savings:r.savings})},
   members:{title:'Members',about:()=>'Search by name, ID number, phone or reference.',period:null,group:true,officer:true,
     tabs:[['active','Active'],['inactive','Inactive'],['all','All']],summary:d=>d.total+' members · '+money(d.amount)+' savings · '+money(d.balance)+' loans',
-    buttons:()=>state.staff.role!=='assistant'?btn('client','Register member','','primary'):'',
+    buttons:()=>oldLoanButton()+(state.staff.role!=='assistant'?btn('client','Register member','','primary'):''),
     columns:()=>[col('Name',who),col('ID number',r=>esc(r.national_id||'—')),col('Group',r=>esc(r.team)),cash$('Savings','savings'),
       col('Eligibility',r=>badge(r.standing,{Eligible:'green','In arrears':'red'}[r.standing]||'grey')),col('Loan balance',r=>r.balance>0?'<strong>'+money(r.balance)+'</strong>'+small(esc(r.items)):'—','num'),
       col('',r=>btn('profile','View account',r.id))],
@@ -140,6 +140,7 @@ const tables={
       col('Status',r=>statusBadge(r.status)),col('Recorded by',r=>esc(r.recorded_by)),col('',r=>acts(btn('profile','View account',r.client),admin()&&r.status==='approved'?btn('reverse','Reverse',r.id):''))],
     sheet:r=>({Date:r.day,Member:r.name,Reference:r.reference,Group:r.team,Amount:r.amount,Source:{shop:'Shop deposit',mpesa:'M-Pesa'}[r.source]||'Meeting',Status:r.status,Note:r.note,'Recorded by':r.recorded_by})},
   loans:{title:'Active Loans',period:'',group:true,officer:true,tabs:[['active','Active'],['completed','Completed'],['all','All']],
+    buttons:oldLoanButton,
     summary:d=>d.total+' loans · '+money(d.amount)+' balance · '+money(d.due)+' due',
     columns:()=>[...loanColumns(),col('Loan value',r=>r.price==null?'—':money(r.price),'num'),cash$('Weekly','weekly'),
       col('Paid',r=>money(r.paid)+`<div class="bar"><i style="width:${Math.min(100,Math.round(r.paid/r.opening*100))}%"></i></div>`,'num'),cash$('Balance','balance'),
@@ -404,7 +405,7 @@ async function administration() {
     block('Staff',table([col('Name',r=>'<strong>'+esc(r.name)+'</strong>'+small(esc(r.phone||''))),col('Email',r=>esc(r.email)),col('Role',r=>badge(roles[r.role],r.role==='admin'?'blue':'grey')),col('Branch',r=>esc(r.branch_name||'All')),col('Groups',r=>r.role==='officer'?r.groups||'<span class="warning">None assigned</span>':'—','num'),
       col('Status',r=>r.active?badge('Active','green'):badge('Access stopped','red')),col('',r=>btn('employee',r.role==='admin'?'Edit':'Edit and permissions',r.id))],people.rows))+
     (invitations.length?panel('Pending invitations',invitations.map(i=>line(esc(i.name),esc(i.email)+' · '+roles[i.role]+' · Expires '+dateLabel(i.expires_at),btn('copy','Copy invitation link',i.ticket))).join('')):'')+
-    panel('Branches',state.branches.map(b=>line(esc(b.name),'','')).join('')+btn('branch','New branch'))+panel('Existing loans',btn('import','Import opening balances'));
+    panel('Branches',state.branches.map(b=>line(esc(b.name),'','')).join('')+btn('branch','New branch'))+panel('Existing loans',acts(oldLoanButton(),btn('import','Paste rows from Excel or staff')));
 }
 function view(title,html) {
   show('view','',title,html);
@@ -867,7 +868,7 @@ function showProfile() {
   };
   screen.innerHTML=`${btn('page','← '+labels[page],page,'plain')}
     <div class="row"><div><h1>${esc(c.name)}</h1><small>${esc(c.reference)} · ${esc(group?.name)} · ${esc(c.phone)}${c.national_id?' · ID '+esc(c.national_id):''}</small></div>
-    <div class="actions">${state.staff.role!=='assistant'?btn('client','Edit',c.id):''}${can('record_savings')||can('record_repayments')&&active.length?btn('entry','Record payment and savings','','primary'):''}${btn('charge','Charge')}${can('submit_orders')?btn('order','New order')+btn('loan','Loan for other item'):''}</div></div>
+    <div class="actions">${state.staff.role!=='assistant'?btn('client','Edit',c.id):''}${can('record_savings')||can('record_repayments')&&active.length?btn('entry','Record payment and savings','','primary'):''}${c.active!==false?oldLoanButton():''}${btn('charge','Charge')}${can('submit_orders')?btn('order','New order')+btn('loan','Loan for other item'):''}</div></div>
     ${cards([['Loan balance',money(total)],['Available savings',money(profile.savings)],['Excess credit',money(profile.excess)],['Charges paid',money(profile.charges)]])}
     ${c.active===false?'<p class="warning">This member is inactive.</p>':''}
     <div class="tabs" role="tablist">${[['overview','Overview'],['payments','Savings & repayments ('+extra.receipts.length+')'],['loans','Loans ('+profile.loans.length+')'],['transactions','All transactions']].map(([id,name])=>`<button type="button" role="tab" aria-selected="${profileTab===id}" data-do="profile_tab" data-id="${id}">${name}</button>`).join('')}</div>
@@ -896,12 +897,136 @@ function preview(container=form,event,itemPrice) {
     (weeks>r.max_weeks?'<br>Increase the weekly payment to fit the '+r.max_weeks+'-week maximum.':'')+
     (container===form&&profile&&profile.savings<required?`<br>Shortfall ${money(required-profile.savings)}. Approval will wait for sufficient savings.`:'');
 }
+// Old loans use the opening-balance import, never the new-loan quote or issue flow.
+function oldLoanButton() {return btn('old_loan','Enter old loan')}
+const oldLoanMember=m=>details(m.reference,m.phone,m.national_id,m.group_name||state.groups.find(g=>g.id===m.team)?.name||m.team);
+function nextMeeting(weekday) {
+  const d=new Date(state.today+'T12:00:00Z');
+  const daysAhead=(weekday-d.getUTCDay()+7)%7||7;
+  d.setUTCDate(d.getUTCDate()+daysAhead);
+  return d.toISOString().slice(0,10);
+}
+function oldLoanPicker() {
+  show('old_loan','','Enter old loan',`
+    <label>Find member<input type="search" id="oldSearch" placeholder="Name, phone, ID or reference" autocomplete="off"></label>
+    ${choices$('oldGroup','All groups',state.groups.map(g=>[g.id,g.name]),'')}
+    <div id="oldMatches" aria-live="polite"></div>
+    ${admin()?btn('import','Paste rows from Excel or staff'):''}`);
+  $('submit').hidden=true;
+  const input=$('oldSearch'), group=$('oldGroup'), results=$('oldMatches');
+  let timer, serial=0, pageNo=0;
+  const search=async()=>{
+    const current=++serial;
+    results.textContent='Searching…';
+    try {
+      const data=await list('members',{status:'active',search:input.value.trim(),group:group.value,page:pageNo});
+      if(current!==serial||!results.isConnected) return;
+      results.innerHTML=data.rows.map(m=>`<button type="button" class="old-member"><strong>${esc(m.name)}</strong><small>${oldLoanMember(m)}</small></button>`).join('')||
+        '<p class="muted">No active members found. Try another name or group.</p>';
+      results.querySelectorAll('.old-member').forEach((b,i)=>b.onclick=()=>oldLoanForm(data.rows[i]));
+      if(pageNo||data.total>(pageNo+1)*25) {
+        const pager=document.createElement('div');
+        pager.className='actions';
+        pager.innerHTML=(pageNo?'<button type="button" class="secondary">Previous</button>':'')+
+          (data.total>(pageNo+1)*25?'<button type="button" class="secondary">Next</button>':'');
+        pager.querySelectorAll('button').forEach(b=>b.onclick=()=>{pageNo+=b.textContent==='Next'?1:-1;search()});
+        results.append(pager);
+      }
+    } catch(error) {if(current===serial) results.textContent=error.message}
+  };
+  input.oninput=()=>{clearTimeout(timer);serial++;pageNo=0;results.textContent='';timer=setTimeout(search,250)};
+  group.onchange=()=>{clearTimeout(timer);pageNo=0;search()};
+  input.focus();
+  search();
+}
+function oldLoanForm(member) {
+  const matching=state.groups.filter(g=>g.name===member.team);
+  const group=state.groups.find(g=>g.id===member.team)||(matching.length===1?matching[0]:null);
+  const tomorrow=new Date(Date.parse(state.today)+86400000).toISOString().slice(0,10);
+  const suggested=group?nextMeeting(group.weekday):'';
+  const reference='OLD-'+crypto.randomUUID().slice(0,12).toUpperCase();
+  const amountField=(name,label)=>must(name,label,'','number','min="0.01" step="0.01" inputmode="decimal" placeholder="0.00"');
+  const identity=`<div class="old-identity"><strong>${esc(member.name)}</strong><small>${oldLoanMember(member)}</small></div>`;
+  const body=identity+must('item','Item','', 'text','placeholder="e.g. Sofa"')+
+    pair(amountField('balance','Balance left (KSh)'),amountField('weekly','Weekly payment (KSh)'))+
+    must('nextDue','Next payment date',suggested,'date','min="'+tomorrow+'"')+
+    (group?'<small>Next '+days[group.weekday-1]+' meeting. Change it if needed.</small>':'<small>Choose the next payment date after today.</small>')+
+    '<details><summary>Arrears or old loan reference</summary>'+
+    cash('arrears','Arrears already included in balance (KSh)','0','inputmode="decimal"')+
+    opt('ref','Old loan reference','','text','placeholder="Created automatically if blank"')+'</details>'+
+    '<p class="muted">Enter the amount still owed. No new fees, interest or deposit.</p>';
+  show('old_loan','','Enter old loan',body,'Review loan');
+  const inputs=$('fields'), submit=$('submit');
+  const entry=inputs.firstElementChild;
+  const review=document.createElement('div');
+  review.hidden=true;
+  inputs.append(review);
+  const fields=Array.from(inputs.children).filter(node=>node!==entry&&node!==review);
+  const toggle=editing=>{
+    fields.forEach(node=>node.hidden=!editing);
+    review.hidden=editing;
+    submit.hidden=!editing&&!admin();
+    submit.textContent=editing?'Review loan':'Save old loan';
+    $('error').textContent='';
+    dialog.scrollTop=0;
+  };
+  const existing=member.items||(profile?.client.id===member.id?profile.loans.filter(l=>l.balance>0).map(l=>l.item).join(', '):'');
+  let row;
+  form.oninput=()=>{$('error').textContent=''};
+  form.elements.arrears.oninvalid=()=>{form.elements.arrears.closest('details').open=true};
+  oldLoanSubmit=async again=>{
+    if(!review.hidden) {
+      if(!admin()) return;
+      await rpc('pv_action',{action:'import',payload:{rows:[row]},token:form.dataset.token});
+      dialog.close();
+      status('Saved '+money(row.balance)+' for '+member.name+'.');
+      const selected=profile?.client.id;
+      try {
+        await refresh();
+        if(selected) {profileTab='loans';await refresh(selected)}
+      } catch {status('Loan saved. Refresh to see the updated balance.',true);return}
+      if(again) selected?oldLoanForm(profile.client):oldLoanPicker();
+      return;
+    }
+    const values=Object.fromEntries(new FormData(form));
+    row={ref:values.ref.trim()||reference,client:member.reference,item:values.item.trim(),
+      balance:values.balance,weekly:values.weekly,arrears:values.arrears||'0',nextDue:values.nextDue};
+    if(!row.item) throw Error('Enter the item name.');
+    if(profile?.client.id===member.id&&profile.loans.some(l=>l.legacy_ref===row.ref)) throw Error('This loan reference is already on the member account.');
+    if([row.item,row.ref,row.client].some(text=>/[\t\r\n]/.test(text))) throw Error('Remove tabs or line breaks from the item or reference.');
+    if(![row.balance,row.weekly,row.arrears].every(v=>/^\d{1,12}(\.\d{1,2})?$/.test(v))) throw Error('Use amounts with up to two decimal places.');
+    if(Number(row.arrears)>Number(row.balance)) throw Error('Arrears cannot exceed the balance left.');
+    if(row.nextDue<=state.today) throw Error('Choose a payment date after today.');
+    const sameItem=existing.split(', ').some(item=>item.toLowerCase()===row.item.toLowerCase());
+    review.innerHTML=`<div class="quote"><small>Balance to carry forward</small><strong>${money(row.balance)}</strong></div>
+      ${line('Item',esc(row.ref),esc(row.item))}
+      ${line('Weekly payment','',money(row.weekly))}
+      ${line('Next payment','',dateLabel(row.nextDue))}
+      ${line('Arrears','Included in balance',money(row.arrears))}
+      ${sameItem?'<p class="warning">This member already has a loan for this item. Check the reference before saving.</p>':''}
+      <div class="actions"><button type="button" class="secondary" id="oldEdit">Edit details</button>
+      ${admin()?'<button type="submit" class="secondary" id="again">Save and add another</button>':'<button type="button" id="oldCopy">Copy for super admin</button>'}</div>`;
+    $('oldEdit').onclick=()=>toggle(true);
+    if(!admin()) {
+      const text=[row.ref,row.client,row.item,row.balance,row.weekly,row.arrears,row.nextDue].join('\t');
+      review.insertAdjacentHTML('beforeend','<p class="muted">Send this row to your super admin for review and posting.</p><textarea id="oldRow" aria-label="Loan row" readonly rows="3"></textarea>');
+      $('oldRow').value=text;
+      $('oldCopy').onclick=async()=>{
+        try {await navigator.clipboard.writeText(text);$('oldCopy').textContent='Copied'}
+        catch {$('oldRow').select();$('error').textContent='Copy the selected row and send it to your super admin.'}
+      };
+    }
+    toggle(false);
+  };
+  form.elements.namedItem('item').focus();
+}
+let oldLoanSubmit;
 function edit(action,id) {
   const branch=select('branch','Branch',state.branches.map(b=>[b.id,b.name]));
   const fields={
     branch:field('name','Branch name'),
     staff:field('name','Employee name')+field('email','Existing login email','email')+select('role','Role',[['officer','Loan officer'],['assistant','Office assistant']])+branch,
-    import:'<label>Paste rows from Excel, without headings<textarea required name="rows" rows="6"></textarea></label><p class="muted">Loan reference, client reference, item, balance, weekly payment, arrears, next due date (YYYY-MM-DD). Use tab-separated columns.</p>',
+    import:'<label>Paste loan rows<textarea required name="rows" rows="6" placeholder="Paste a row copied by staff or rows from Excel"></textarea></label><p class="muted">Excel columns without headings: loan reference, member reference, item, balance left, weekly payment, arrears, next payment date (YYYY-MM-DD).</p>',
     approve:'<p>Confirm this approval and post the entries to the client account.</p>',
     reject:'<p>Reject this request?</p>'
   };
@@ -933,6 +1058,15 @@ form.onsubmit=async event=>{
   event.preventDefault();
   if(busy) return;
   const {action,id,token}=form.dataset, again=event.submitter?.id==='again';
+  if(action==='old_loan') {
+    busy=true;
+    $('submit').disabled=true;
+    try {await oldLoanSubmit(again)}
+    catch(error) {
+      $('error').textContent=error.code==='23505'?'This loan reference is already in use. Check the member’s loans before trying again.':error.message;
+    } finally {busy=false;$('submit').disabled=false}
+    return;
+  }
   const data=Object.fromEntries(new FormData(form));
   if(id) data.id=id;
   if(['entry','charge'].includes(action)) data.client=profile.client.id;
@@ -946,7 +1080,9 @@ form.onsubmit=async event=>{
         batch=importRows(data.rows);
         const total=batch.reduce((sum,r)=>sum+Math.round(Number(r.balance)*100),0);
         $('fields').innerHTML=`<p>${batch.length} loans · Total opening balance ${money(total/100)}</p>`+
-          batch.map(r=>line(esc(r.ref),esc(r.client+' · '+r.item),money(r.balance))).join('');
+          batch.map(r=>line(esc(r.client+' · '+r.item),
+            esc(r.ref)+'<br>'+money(r.weekly)+' weekly · '+money(r.arrears)+' arrears<br>Next payment '+dateLabel(r.nextDue),
+            '<strong>'+money(r.balance)+'</strong>')).join('');
         $('submit').textContent='Confirm import';
         return;
       }
@@ -1019,6 +1155,7 @@ document.addEventListener('click',async event=>{
     else if(action==='report_export') await exportTable(id,reportFilter(id));
     else if(action==='report_preview') await previewReport(id);
     else if(action==='template') await itemTemplate();
+    else if(action==='old_loan') profile?oldLoanForm(profile.client):oldLoanPicker();
     else if(action==='import_file') importItems();
     else if(action==='schedule') showSchedule((profile?.loans||sectionData).find(l=>l.id===id));
     else if(action==='letter') demandLetter(sectionData.find(l=>l.id===id));
