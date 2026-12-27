@@ -3,6 +3,7 @@ import {readFileSync} from 'node:fs';
 import {database} from './db.mjs';
 
 const {db,act,approve,client,desk,work,save,list,run,board}=await database(false,true);
+await db.exec(readFileSync('supabase/migrations/011_loan_dates.sql','utf8'));
 await act('saving',{client,amount:4500,source:'shop'});
 await approve();
 await act('loan',{client,item:'Refrigerator',price:10000,weekly:1000});

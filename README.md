@@ -24,6 +24,14 @@ Run `supabase/migrations/009_matching_tabs.sql` once after 008, then publish `ap
 
 Run `supabase/migrations/010_dashboard.sql` once after 009, then publish `app.js` and `style.css`. It adds one read-only function. Collections count towards the officer assigned to the group, whoever recorded them. Interest earned is each repayment's share of the loan's interest, so all of it is earned when the loan is cleared; imported loans have no interest on record. Expected collection counts instalments falling on the chosen day, not older arrears.
 
+## Loan dates and old balances
+
+Run `supabase/migrations/011_loan_dates.sql` once after 010. It backs up records and functions, verifies existing rows and returns `balances_unchanged = Verified` and `loan_dates_enabled = true`. Refresh the app to see the date fields. The rollback script `supabase/rollback-loan-dates.sql` restores only functions and stops if loans were added.
+
+Use **Enter old loan** for a running loan. Existing members have already paid registration, processing and deposit charges. Carry forward only the remaining balance, including any arrears. The optional original issue date can be today or earlier. It does not replay historical instalments. The next payment date is after today. A blank issue date defaults to the import date. Seven-column imports still work, with an optional eighth column for the original issue date.
+
+For new loans the super admin selects the issue date at approval. It defaults to today in Kenya and cannot be in the future. The first instalment follows on the next group meeting day. A backdated issue requires sufficient savings on that date and throughout the period since then.
+
 ## Local sample and tests
 
 Use Node 24 and run `npm install`, then `npm test`. Run `npm run demo` and open http://127.0.0.1:4173/ for the sample workspace. This server uses an in-memory database and resets on restart. With a fresh demo running, `node tests/browser.mjs` checks the main workflow in Chrome.

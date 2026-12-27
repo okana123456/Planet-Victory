@@ -89,6 +89,13 @@ try {
   assert.equal(await search.evaluate(e=>e===document.activeElement),true);
   await nav('Approvals (1)');
   await click('Issue loan');
+  const issue=page.locator('dialog input[name=issued]');
+  const today=await issue.inputValue();
+  assert.equal(await issue.getAttribute('max'),today);
+  const dateAt=n=>new Date(Date.parse(today)+n*86400000).toISOString().slice(0,10);
+  await issue.fill(dateAt(1));
+  assert.equal(await issue.evaluate(i=>i.validity.rangeOverflow),true);
+  await issue.fill(today);
   await click('Confirm approval');
   await page.getByText('Saved successfully.').waitFor();
   await nav('Members');
@@ -135,6 +142,10 @@ try {
   await input('item').fill('Sofa');
   await input('balance').fill('1432.76');
   await input('weekly').fill('300');
+  assert.equal(await input('issued').getAttribute('max'),today);
+  await input('issued').fill(dateAt(1));
+  assert.equal(await input('issued').evaluate(i=>i.validity.rangeOverflow),true);
+  await input('issued').fill(dateAt(-90));
   const next=await input('nextDue').inputValue();
   assert.equal(new Date(next).getUTCDay(),3);
   assert.ok(next>=await input('nextDue').getAttribute('min'));
@@ -145,6 +156,7 @@ try {
   await input('arrears').fill('75');
   await click('Review loan');
   await old.getByText('KSh 1,432.76',{exact:true}).waitFor();
+  await old.getByText('Original issue date',{exact:true}).waitFor();
   assert.equal(await old.evaluate(el=>el.scrollWidth<=el.clientWidth),true);
   await click('Edit details');
   assert.equal(await input('balance').inputValue(),'1432.76');
@@ -167,6 +179,8 @@ try {
   await page.keyboard.press('Escape');
   await page.locator('#screen').getByText('KSh 1,432.76',{exact:true}).first().waitFor();
   await page.getByText('KSh 550',{exact:true}).first().waitFor();
+  await page.locator('#screen').getByText('Balance brought forward').first().waitFor();
+  await page.locator('#screen').getByText('Paid since import').first().waitFor();
   await page.getByText('KSh 1,000',{exact:true}).first().waitFor();
   // Staff can prepare a row, but only the administrator can post it.
   await page.route('**/rpc/pv_view',async route=>{
@@ -181,11 +195,12 @@ try {
   await input('item').fill('Desk');
   await input('balance').fill('725.50');
   await input('weekly').fill('100');
+  await input('issued').fill(dateAt(-60));
   await click('Review loan');
   await old.getByRole('button',{name:'Copy for super admin'}).waitFor();
   assert.equal(await old.getByRole('button',{name:'Save old loan'}).count(),0);
   const prepared=await old.locator('#oldRow').inputValue();
-  assert.deepEqual(prepared.split('\t').slice(1),['PV001','Desk','725.50','100','0',next]);
+  assert.deepEqual(prepared.split('\t').slice(1),['PV001','Desk','725.50','100','0',next,dateAt(-60)]);
   await page.keyboard.press('Escape');
   await page.unroute('**/rpc/pv_view');
   await nav('Active Loans');
@@ -203,6 +218,15 @@ try {
   await click('Review import');
   await click('Confirm import');
   await old.locator('#error').getByText(/duplicate|already exists/i).waitFor();
+  await page.keyboard.press('Escape');
+  await nav('Members');
+  await click('Register member');
+  await old.locator('[name=existing]').check();
+  assert.equal(await old.locator('[name=received]').isVisible(),false);
+  assert.equal(await old.locator('#guarantorFields').isVisible(),false);
+  await old.locator('[name=existing]').uncheck();
+  assert.equal(await old.locator('[name=received]').isVisible(),true);
+  await page.keyboard.press('Escape');
   assert.deepEqual(errors,[]);
   console.log('Desktop and mobile workflows passed.');
 } finally { await browser.close(); }

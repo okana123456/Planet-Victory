@@ -414,11 +414,11 @@ function view(title,html) {
 function scheduleRows(l) {
   let left=l.opening, paid=l.opening-l.balance, date=new Date(l.first_due+'T12:00:00Z');
   const rows=[], add=(day,part)=>{left=Math.round((left-part)*100)/100;const covered=Math.min(part,paid);paid-=covered;rows.push({week:rows.length+1,day,amount:part,left,state:covered>=part-.004?'Paid':covered>0?'Part paid':day<=state.today?'Due':'Coming'})};
-  if(l.opening_arrears>0) add(l.issued,Math.min(left,l.opening_arrears));
+  if(l.opening_arrears>0) add(null,Math.min(left,l.opening_arrears));
   while(left>0&&rows.length<520) {add(date.toISOString().slice(0,10),Math.min(left,l.weekly));date.setUTCDate(date.getUTCDate()+7)}
   return rows;
 }
-const showSchedule=l=>view('Schedule · '+esc(l.item),`<p class="quote">${esc(l.name||profile?.client.name)} · ${money(l.weekly)} weekly · ${money(l.balance)} balance</p><div class="table-wrap">`+table([col('Week',r=>r.week,'num'),col('Due',r=>dateLabel(r.day)),cash$('Instalment','amount'),cash$('Balance after','left'),col('Status',r=>badge(r.state,{Paid:'green',Due:'red','Part paid':'amber'}[r.state]))],scheduleRows(l))+'</div>');
+const showSchedule=l=>view('Schedule · '+esc(l.item),`<p class="quote">${esc(l.name||profile?.client.name)} · ${money(l.weekly)} weekly · ${money(l.balance)} balance</p><div class="table-wrap">`+table([col('Week',r=>r.day?r.week-(l.opening_arrears>0?1:0):'—','num'),col('Due',r=>r.day?dateLabel(r.day):'Opening arrears'),cash$('Instalment','amount'),cash$('Balance after','left'),col('Status',r=>badge(r.state,{Paid:'green',Due:'red','Part paid':'amber'}[r.state]))],scheduleRows(l))+'</div>');
 const purchaseDetail=r=>view('Purchase '+esc(r.invoice||''),line('Supplier','',esc(r.supplier||'—'))+line('Date received','',dateLabel(r.on_date))+line('Total cost','',money(r.amount))+line('Expected product profit','At current loan prices',money(lineSales(r)-r.amount))+(r.notes?line('Notes','',esc(r.notes)):'')+
   '<div class="table-wrap">'+table([col('Item',l=>esc(l.name)+small(l.batch?'Batch '+esc(l.batch):'')),col('Qty',l=>l.quantity,'num'),cash$('Cost/unit','cost'),cash$('Loan price','price'),col('Profit',l=>money((l.price-l.cost)*l.quantity),'num')],r.lines||[])+'</div>');
 function demandLetter(l) {
@@ -431,7 +431,7 @@ function demandLetter(l) {
     <button onclick="print()">Print or save as PDF</button><h1>${esc(state.business)}</h1><p>${esc(setup.rules.contact||'')}</p><p>${dateLabel(state.today)}</p>
     <p><strong>To:</strong> ${esc(l.name)}<br>ID number: ${esc(l.national_id||'Not provided')}<br>Phone: ${esc(l.phone||'')}<br>Group: ${esc(l.team)}</p><h2>14-day demand letter</h2>
     <p>Our records show that the loan below, issued to you by ${esc(state.business)}, needs your urgent attention.</p>
-    <table>${row('Item',esc(l.item))+row('Date issued',dateLabel(l.issued))+row('Loan balance at issue',money(l.opening))+row('Paid so far',money(l.paid))+row('Amount now due',money(l.due))+row('Total loan balance','<strong>'+money(l.balance)+'</strong>')+row('Loan officer',esc(l.officer||'Not assigned'))}</table>
+    <table>${row('Item',esc(l.item))+row('Date issued',dateLabel(l.issued))+row(l.legacy_ref?'Balance brought forward':'Loan balance at issue',money(l.opening))+row(l.legacy_ref?'Paid since import':'Paid so far',money(l.paid))+row('Amount now due',money(l.due))+row('Total loan balance','<strong>'+money(l.balance)+'</strong>')+row('Loan officer',esc(l.officer||'Not assigned'))}</table>
     <p>Please pay the amount due, or contact us to agree how you will pay, on or before <strong>${dateLabel(until)}</strong>.</p><p>If you have already paid, please show us your payment confirmation so that we can update your account. If we do not hear from you by this date, we may take further recovery steps under your loan agreement.</p>
     <p style="margin-top:48px">_____________________________<br>For ${esc(state.business)}</p></body></html>`);
   page$.document.close();
@@ -573,19 +573,24 @@ async function openForm(action,id) {
       cash('income','Income estimate (KSh)',c.income)+
       heading('Group')+pair(!id||admin()?choose('team','Group',groupOptions(),c.team):'',opt('reference','Member reference',c.reference,'text','placeholder="Created if left blank"'))+
       pair(opt('registered_on','Date of registration',c.registered_on||(id?'':state.today),'date','max="'+state.today+'"'),id?choose('active','Status',[['true','Active'],['false','Inactive']],String(c.active)):'')+
-      heading('Guarantors')+'<div id="rows"></div><button type="button" class="secondary" id="add">Add second guarantor</button>'+
-      (id?'':heading('Registration')+(fee?tick('received',money(fee)+' registration fee received',false,'required'):'')+(admin()?tick('existing','Existing client for migration (no fee, ID or guarantor needed)'):'')),id?'Save':'Register member');
+      '<div id="guarantorFields">'+heading('Guarantors')+'<div id="rows"></div><button type="button" class="secondary" id="add">Add second guarantor</button></div>'+
+      (id?'':heading('Registration')+(admin()?tick('existing','Existing member with an old loan (registration already paid)'):'')+
+        (fee?'<div id="registrationPayment">'+tick('received',money(fee)+' registration fee received',false,'required')+'</div>':'')),id?'Save':'Register member');
     const host=$('rows');
     const add=rowEditor(host,g=>pair(cell('name','Guarantor name',g.name),cell('national_id','National ID',g.national_id))+pair(cell('phone','Phone',g.phone,'tel'),cell('location','Location or village',g.location))+
       cellSelect('relationship','Relationship',same(relations),g.relationship||'Friend'),guarantors.length?guarantors:[{}]);
     $('add').onclick=()=>{if(host.children.length<2) add()};
     form.onchange=e=>{
       if(e.target.name!=='existing') return;
-      if(form.elements.received) form.elements.received.required=!e.target.checked;
+      if(form.elements.received) {
+        form.elements.received.required=!e.target.checked;
+        $('registrationPayment').hidden=e.target.checked;
+      }
+      $('guarantorFields').hidden=e.target.checked;
       form.elements.national_id.required=!e.target.checked;
     };
     collect=data=>{
-      data.guarantors=rowValues(host).filter(g=>g.name.trim()||g.national_id.trim()||g.phone.trim());
+      data.guarantors=data.existing?[]:rowValues(host).filter(g=>g.name.trim()||g.national_id.trim()||g.phone.trim());
       ['phone'].forEach(k=>data[k]=data[k].replace(/\s+/g,''));
     };
   } else if(action==='item') {
@@ -863,7 +868,7 @@ function showProfile() {
     payments:()=>panel('Recorded payments',extra.receipts.map(r=>line(kinds[r.kind]+' · '+money(r.details.amount),dateLabel(r.details.meeting||r.details.date||r.created_at)+' · '+esc(r.status)+' · By '+esc(r.submitted)+(r.details.note?' · '+esc(r.details.note):''),
       admin()&&r.status==='approved'&&r.reversible?btn('reverse','Reverse',r.id):'')).join('')),
     transactions:()=>panel('Latest transactions',profile.entries.map(entry=>line(esc(entry.note),esc(entry.account)+' · '+dateLabel(entry.paid_on),`<span class="value">${entry.amount<0?'−':'+'}${money(Math.abs(entry.amount))}</span>`)).join('')),
-    loans:()=>profile.loans.map(l=>panel(esc(l.item)+(l.legacy_ref?' · '+esc(l.legacy_ref):''),`<div class="facts">${[['Loan value',l.price==null?'—':money(l.price)],['Balance at issue',money(l.opening)],['Weekly payment',money(l.weekly)],['Issued',dateLabel(l.issued)],['First due',dateLabel(l.first_due)],['Paid',money(l.opening-l.balance)],['Balance',money(l.balance)],['Due now',l.due?'<span class="warning">'+money(l.due)+'</span>':'Up to date']].map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>
+    loans:()=>profile.loans.map(l=>panel(esc(l.item)+(l.legacy_ref?' · '+esc(l.legacy_ref):''),`<div class="facts">${[[l.legacy_ref?'Type':'Loan value',l.legacy_ref?'Old loan':money(l.price)],[l.legacy_ref?'Balance brought forward':'Balance at issue',money(l.opening)],['Weekly payment',money(l.weekly)],['Issued',dateLabel(l.issued)],[l.legacy_ref?'First payment after import':'First due',dateLabel(l.first_due)],[l.legacy_ref?'Paid since import':'Paid',money(l.opening-l.balance)],['Balance',money(l.balance)],['Due now',l.due?'<span class="warning">'+money(l.due)+'</span>':'Up to date']].map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>
       <div class="bar"><i style="width:${Math.min(100,Math.round((l.opening-l.balance)/l.opening*100))}%"></i></div><div class="actions">${btn('schedule','View schedule',l.id)}</div>`)).join('')||panel('Loans','')
   };
   screen.innerHTML=`${btn('page','← '+labels[page],page,'plain')}
@@ -949,12 +954,14 @@ function oldLoanForm(member) {
   const identity=`<div class="old-identity"><strong>${esc(member.name)}</strong><small>${oldLoanMember(member)}</small></div>`;
   const body=identity+must('item','Item','', 'text','placeholder="e.g. Sofa"')+
     pair(amountField('balance','Balance left (KSh)'),amountField('weekly','Weekly payment (KSh)'))+
+    (setup.loan_dates?opt('issued','Original issue date (optional)','','date','max="'+state.today+'"')+
+      '<small>Use today or an earlier date. Leave blank if unknown.</small>':'')+
     must('nextDue','Next payment date',suggested,'date','min="'+tomorrow+'"')+
     (group?'<small>Next '+days[group.weekday-1]+' meeting. Change it if needed.</small>':'<small>Choose the next payment date after today.</small>')+
     '<details><summary>Arrears or old loan reference</summary>'+
     cash('arrears','Arrears already included in balance (KSh)','0','inputmode="decimal"')+
     opt('ref','Old loan reference','','text','placeholder="Created automatically if blank"')+'</details>'+
-    '<p class="muted">Enter the amount still owed. No new fees, interest or deposit.</p>';
+    '<p class="muted">Registration, deposit, processing fee and interest were already handled. Enter only the balance still owed.</p>';
   show('old_loan','','Enter old loan',body,'Review loan');
   const inputs=$('fields'), submit=$('submit');
   const entry=inputs.firstElementChild;
@@ -991,6 +998,10 @@ function oldLoanForm(member) {
     const values=Object.fromEntries(new FormData(form));
     row={ref:values.ref.trim()||reference,client:member.reference,item:values.item.trim(),
       balance:values.balance,weekly:values.weekly,arrears:values.arrears||'0',nextDue:values.nextDue};
+    if(values.issued) {
+      if(values.issued>state.today) throw Error('The issue date cannot be in the future.');
+      row.issued=values.issued;
+    }
     if(!row.item) throw Error('Enter the item name.');
     if(profile?.client.id===member.id&&profile.loans.some(l=>l.legacy_ref===row.ref)) throw Error('This loan reference is already on the member account.');
     if([row.item,row.ref,row.client].some(text=>/[\t\r\n]/.test(text))) throw Error('Remove tabs or line breaks from the item or reference.');
@@ -1001,6 +1012,7 @@ function oldLoanForm(member) {
     review.innerHTML=`<div class="quote"><small>Balance to carry forward</small><strong>${money(row.balance)}</strong></div>
       ${line('Item',esc(row.ref),esc(row.item))}
       ${line('Weekly payment','',money(row.weekly))}
+      ${row.issued?line('Original issue date','',dateLabel(row.issued)):''}
       ${line('Next payment','',dateLabel(row.nextDue))}
       ${line('Arrears','Included in balance',money(row.arrears))}
       ${sameItem?'<p class="warning">This member already has a loan for this item. Check the reference before saving.</p>':''}
@@ -1008,7 +1020,7 @@ function oldLoanForm(member) {
       ${admin()?'<button type="submit" class="secondary" id="again">Save and add another</button>':'<button type="button" id="oldCopy">Copy for super admin</button>'}</div>`;
     $('oldEdit').onclick=()=>toggle(true);
     if(!admin()) {
-      const text=[row.ref,row.client,row.item,row.balance,row.weekly,row.arrears,row.nextDue].join('\t');
+      const text=[row.ref,row.client,row.item,row.balance,row.weekly,row.arrears,row.nextDue,...(row.issued?[row.issued]:[])].join('\t');
       review.insertAdjacentHTML('beforeend','<p class="muted">Send this row to your super admin for review and posting.</p><textarea id="oldRow" aria-label="Loan row" readonly rows="3"></textarea>');
       $('oldRow').value=text;
       $('oldCopy').onclick=async()=>{
@@ -1026,10 +1038,17 @@ function edit(action,id) {
   const fields={
     branch:field('name','Branch name'),
     staff:field('name','Employee name')+field('email','Existing login email','email')+select('role','Role',[['officer','Loan officer'],['assistant','Office assistant']])+branch,
-    import:'<label>Paste loan rows<textarea required name="rows" rows="6" placeholder="Paste a row copied by staff or rows from Excel"></textarea></label><p class="muted">Excel columns without headings: loan reference, member reference, item, balance left, weekly payment, arrears, next payment date (YYYY-MM-DD).</p>',
+    import:'<label>Paste loan rows<textarea required name="rows" rows="6" placeholder="Paste a row copied by staff or rows from Excel"></textarea></label><p class="muted">Excel columns without headings: loan reference, member reference, item, balance left, weekly payment, arrears, next payment date (YYYY-MM-DD)'+(setup.loan_dates?', optional original issue date (YYYY-MM-DD)':'')+'.</p>',
     approve:'<p>Confirm this approval and post the entries to the client account.</p>',
     reject:'<p>Reject this request?</p>'
   };
+  const order=action==='approve'&&sectionData?.find(r=>r.id===id&&r.kind==='loan');
+  if(order) {
+    fields.approve='<p class="quote">'+details(order.name,order.details.item)+' · '+money(order.details.opening)+' loan balance</p>'+
+      (admin()&&setup.loan_dates?must('issued','Loan issue date',state.today,'date','max="'+state.today+'"')+
+        '<p class="muted">Use the date the item was handed over. Weekly payments start at the next group meeting. Past instalments may already be due.</p>':
+        '<p>The loan starts today. The first payment falls on the next group meeting day.</p>');
+  }
   fields.invite=fields.staff.replace('Existing login email','Employee email')+'<p class="muted">Share the invitation link with this employee. It expires in 48 hours.</p>';
   const title=({staff:'Link existing login',invite:'Add employee',branch:'New branch',import:'Import existing loans',approve:'Confirm approval',reject:'Reject request'})[action];
   show(action,id,title,fields[action],({approve:'Confirm approval',reject:'Reject',import:'Review import'})[action]||'Save');
@@ -1045,10 +1064,13 @@ async function approveSelected() {
 function importRows(text) {
   const rows=text.trim().split(/\r?\n/).map((line,index)=>{
     const cols=line.split('\t').map(s=>s.trim());
-    if(cols.length!==7 || cols.some(c=>!c) || !/^\d{4}-\d\d-\d\d$/.test(cols[6]) ||
-        !cols.slice(3,6).every(n=>/^\d{1,12}(\.\d{1,2})?$/.test(n))) throw Error('Check the seven columns on row '+(index+1)+'.');
-    const [ref,client,item,balance,weekly,arrears,nextDue]=cols;
-    return {ref,client,item,balance,weekly,arrears,nextDue};
+    if((cols.length!==7 && !(setup.loan_dates&&cols.length===8)) || cols.some(c=>!c) || !/^\d{4}-\d\d-\d\d$/.test(cols[6]) ||
+        !cols.slice(3,6).every(n=>/^\d{1,12}(\.\d{1,2})?$/.test(n))) throw Error('Check the columns on row '+(index+1)+'.');
+    const [ref,client,item,balance,weekly,arrears,nextDue,issued]=cols;
+    if(issued&&(!/^\d{4}-\d\d-\d\d$/.test(issued)||issued>state.today)) throw Error('Check the issue date on row '+(index+1)+'. Use today or earlier.');
+    if(nextDue<=state.today) throw Error('Next payment must be after today on row '+(index+1)+'.');
+    if(Number(arrears)>Number(balance)) throw Error('Arrears exceed the balance on row '+(index+1)+'.');
+    return {ref,client,item,balance,weekly,arrears,nextDue,...(issued?{issued}:{})};
   });
   if(new Set(rows.map(r=>r.ref)).size!==rows.length) throw Error('Duplicate loan reference.');
   return rows;
@@ -1081,7 +1103,7 @@ form.onsubmit=async event=>{
         const total=batch.reduce((sum,r)=>sum+Math.round(Number(r.balance)*100),0);
         $('fields').innerHTML=`<p>${batch.length} loans · Total opening balance ${money(total/100)}</p>`+
           batch.map(r=>line(esc(r.client+' · '+r.item),
-            esc(r.ref)+'<br>'+money(r.weekly)+' weekly · '+money(r.arrears)+' arrears<br>Next payment '+dateLabel(r.nextDue),
+            esc(r.ref)+'<br>'+money(r.weekly)+' weekly · '+money(r.arrears)+' arrears<br>Next payment '+dateLabel(r.nextDue)+(r.issued?'<br>Issued '+dateLabel(r.issued):''),
             '<strong>'+money(r.balance)+'</strong>')).join('');
         $('submit').textContent='Confirm import';
         return;
