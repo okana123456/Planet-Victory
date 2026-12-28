@@ -18,10 +18,23 @@ try {
       return route.fulfill({body:readFileSync(file),contentType:file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html'});
     }
     const request=route.request();
-    const headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'POST, OPTIONS'};
+    const headers={'access-control-allow-origin':'*','access-control-allow-headers':'*','access-control-allow-methods':'GET, POST, PUT, OPTIONS'};
     if(request.method()==='OPTIONS') return route.fulfill({headers});
     calls.push(url.pathname);
     const send=(json,status=200)=>route.fulfill({json,status,headers});
+    if(file==='auth/v1/recover') {
+      assert.equal(request.method(),'POST');
+      assert.equal(url.searchParams.get('redirect_to'),'https://planet-victory.pages.dev/');
+      assert.deepEqual(request.postDataJSON(),{email:'grace@example.test'});
+      return send({});
+    }
+    if(file==='auth/v1/user') {
+      if(request.headers().authorization!=='Bearer recovery-test') return send({message:'Invalid token'},401);
+      if(request.method()==='GET') return send({email:'grace@example.test'});
+      assert.equal(request.method(),'PUT');
+      assert.deepEqual(request.postDataJSON(),{password:'updated-example'});
+      return send({email:'grace@example.test'});
+    }
     if(file==='rest/v1/rpc/pv_prepare_business') {
       const data=request.postDataJSON();
       assert.equal(data.email,'grace@example.test');
@@ -73,6 +86,31 @@ try {
   await registration.evaluate(()=>sessionStorage.clear());
   await registration.goto('https://registration.test/?employee#invite='+ticket);
   await registration.getByRole('heading',{name:'Join your branch'}).waitFor();
+  const cloud='https://planet-victory.pages.dev/';
+  const authButton=name=>registration.getByRole('button',{name,exact:true}).click();
+  await registration.goto(cloud);
+  await fill('email','Grace@example.test');
+  await authButton('Forgot password?');
+  assert.equal(await registration.locator('[name=email]').inputValue(),'Grace@example.test');
+  await authButton('Send reset link');
+  await registration.getByText(/If this email is registered/).waitFor();
+  await registration.goto(cloud+'?expired#error=access_denied&error_code=otp_expired');
+  await registration.getByText(/invalid or has expired/).waitFor();
+  await registration.goto(cloud+'?invalid#type=recovery&access_token=bad-token');
+  await registration.getByText(/invalid or has expired/).waitFor();
+  await registration.goto(cloud+'#type=recovery&access_token=recovery-test&refresh_token=test-only');
+  await registration.getByRole('heading',{name:'Set a new password'}).waitFor();
+  assert.equal(registration.url(),cloud);
+  assert.equal(await registration.evaluate(()=>sessionStorage.getItem('planet-victory-session')),null);
+  await fill('password','updated-example');
+  await fill('confirmation','wrong-example');
+  await authButton('Update password');
+  await registration.getByText('Passwords do not match.').waitFor();
+  await fill('confirmation','updated-example');
+  await authButton('Update password');
+  await registration.getByText(/Password updated/).waitFor();
+  await registration.getByRole('heading',{name:'Staff sign in'}).waitFor();
+  assert.equal(await registration.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   await registration.close();
   await page.goto('http://127.0.0.1:4173');
   const click=name=>page.getByRole('button',{name,exact:true}).click();

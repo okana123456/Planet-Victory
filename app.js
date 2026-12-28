@@ -1,4 +1,4 @@
-import {rpc, signIn, signOut, signedIn, demo, registerBusiness, acceptInvitation} from './connection.js';
+import {rpc, signIn, signOut, signedIn, demo, registerBusiness, acceptInvitation, requestReset, recoveryAccount, changePassword} from './connection.js';
 
 const $ = id => document.getElementById(id);
 const screen = $('screen');
@@ -937,6 +937,75 @@ function inviteLogin(ticket) {
     } catch(error) {showError(error);button.disabled=false}
   };
 }
+function forgotPassword() {
+  const email=screen.querySelector('[name=email]')?.value||'';
+  screen.innerHTML=`<form class="panel login"><h1>Forgot password?</h1>
+    ${must('email','Staff email',email,'email','autocomplete="username"')}
+    <button type="submit">Send reset link</button>
+    ${btn('signin','Back to sign in')}</form>`;
+  const reset=screen.querySelector('form');
+  reset.onsubmit=async event=>{
+    event.preventDefault();
+    const button=reset.querySelector('button');
+    button.disabled=true;
+    status('Sending reset link…');
+    try {
+      await requestReset(reset.elements.email.value);
+      if(!reset.isConnected) return;
+      login();
+      status('If this email is registered, a password reset link will arrive shortly. Check your inbox and spam folder.');
+    } catch(error) {
+      if(!reset.isConnected) return;
+      status(error.status===429?'Please wait a minute before requesting another link.':
+        'Could not request a reset link. Check your connection and try again.',true);
+      button.disabled=false;
+    }
+  };
+}
+function invalidLink() {
+  login();
+  status('This link is invalid or has expired. For a new password reset link, choose Forgot password.',true);
+}
+async function resetPassword(token) {
+  if(!token) return invalidLink();
+  status('Checking your reset link…');
+  let email;
+  try {
+    email=await recoveryAccount(token);
+  } catch(error) {
+    if(error.status===401||error.status===403||error.status===400) return invalidLink();
+    login();
+    status('Could not check the link. Reopen it from your email when connected.',true);
+    return;
+  }
+  if(!email) return invalidLink();
+  status();
+  screen.innerHTML=`<form class="panel login"><h1>Set a new password</h1>
+    <p>Resetting the password for <strong>${esc(email)}</strong></p>
+    ${field('password','New password','password','autocomplete="new-password" minlength="8"')}
+    ${field('confirmation','Confirm new password','password','autocomplete="new-password" minlength="8"')}
+    <button type="submit">Update password</button>
+    ${btn('signin','Back to sign in')}</form>`;
+  const reset=screen.querySelector('form');
+  reset.onsubmit=async event=>{
+    event.preventDefault();
+    const {password,confirmation}=reset.elements;
+    if(password.value!==confirmation.value) return status('Passwords do not match.',true);
+    const button=reset.querySelector('button');
+    button.disabled=true;
+    status('Updating password…');
+    try {
+      await changePassword(token,password.value);
+      login();
+      status('Password updated. Sign in with your new password.');
+    } catch(error) {
+      if(error.status===401||error.status===403||error.code==='session_not_found') return invalidLink();
+      status(error.status===422||error.status===400?error.message:'Could not confirm the password change. Try signing in with your new password.',true);
+      button.disabled=false;
+    }
+  };
+}
+
 function login(register=false) {
   document.body.classList.remove('workspace','menu-open');
   page='dashboard';
@@ -951,6 +1020,7 @@ function login(register=false) {
   screen.innerHTML=`<form class="panel login"><h1>${title}</h1>${details}
     ${field('email',register?'Administrator email':'Email','email','autocomplete="username"')}${password}
     <button type="submit">${register?'Register business':'Sign in'}</button>
+    ${register?'':btn('forgot','Forgot password?','','plain')}
     ${btn(register?'signin':'register',register?'Back to sign in':'Create business')}</form>`;
   screen.querySelector('form').onsubmit=async event=>{
     event.preventDefault();
@@ -1328,7 +1398,9 @@ document.addEventListener('click',async event=>{
       return;
     }
     document.body.classList.remove('menu-open');
-    if(action==='register'||action==='signin') {
+    if(action==='forgot') {
+      forgotPassword();
+    } else if(action==='register'||action==='signin') {
       login(action==='register');
     } else if(action==='retry') {
       await recoverSaves();
@@ -1390,6 +1462,13 @@ document.addEventListener('click',async event=>{
   } catch(e) {showError(e)}
 });
 const invitation=location.hash.match(/^#invite=([a-f0-9-]{36})$/i);
-if(signedIn()) refresh().catch(e=>{login();showError(e)});
+const callback=new URLSearchParams(location.hash.slice(1));
+const recovery=callback.get('type')==='recovery';
+if(recovery||callback.has('error')||callback.has('access_token')) {
+  history.replaceState(null,'',location.pathname+location.search);
+}
+if(callback.has('error')) invalidLink();
+else if(recovery) resetPassword(callback.get('access_token'));
+else if(signedIn()) refresh().catch(e=>{login();showError(e)});
 else if(invitation) inviteLogin(invitation[1]);
 else login();

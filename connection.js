@@ -9,22 +9,38 @@ function save(data) {
   else sessionStorage.removeItem(storage);
 }
 export const signedIn=()=>demo||Boolean(session);
-async function send(path,body,auth=false) {
+async function send(path,body,auth=false,method='POST') {
   if(!demo&&!key) throw Error('Set the Planet Victory publishable key in connection.js to enable sign in.');
   const headers={'Content-Type':'application/json'};
   if(!demo) headers.apikey=key;
-  if(auth&&!demo) headers.Authorization='Bearer '+session.access_token;
-  const response=await fetch((demo?'':host)+path,{method:'POST',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
+  if(auth&&!demo) headers.Authorization='Bearer '+(auth===true?session.access_token:auth);
+  const response=await fetch((demo?'':host)+path,{method,headers,body:JSON.stringify(body),signal:AbortSignal.timeout(20000)});
   if(response.status===204) return null;
   const data=await response.json();
   if(!response.ok) {
     const error=Error(data?.code==='23505'?'This record already exists. Check the name or reference.':data?.message||data?.msg||'Unable to complete this request.');
     error.code=data?.code;
+    error.status=response.status;
     error.rejected=response.status>=400&&response.status<500&&![401,408,429].includes(response.status);
     throw error;
   }
   return data;
 }
+export async function requestReset(email) {
+  const redirect=encodeURIComponent(location.origin+location.pathname);
+  await send('/auth/v1/recover?redirect_to='+redirect,{email:email.trim().toLowerCase()});
+}
+
+// Keep the recovery token separate from staff sign-in and only in memory.
+export async function recoveryAccount(token) {
+  const account=await send('/auth/v1/user',undefined,token,'GET');
+  return account.email;
+}
+export async function changePassword(token,password) {
+  await send('/auth/v1/user',{password},token,'PUT');
+  save(null);
+}
+
 export async function signIn(email,password) {
   save(await send('/auth/v1/token?grant_type=password',{email,password}));
 }
