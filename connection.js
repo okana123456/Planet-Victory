@@ -53,20 +53,18 @@ export async function registerBusiness(data) {
     admin_name:data.get('admin_name').trim(),
     registration_key
   };
-  const ticket = await send('/rest/v1/rpc/pv_prepare_business',{email,...details});
+
   let login;
   try {
     login = await send('/auth/v1/token?grant_type=password',{email,password});
   } catch (error) {
-    if (error.message.includes('Email not confirmed')) return false;
-    if (!error.message.includes('Invalid login credentials')) throw error;
-    const redirect = encodeURIComponent(location.origin + location.pathname);
-    login = await send('/auth/v1/signup?redirect_to='+redirect,{
-      email,password,data:{pv_ticket:ticket}
-    });
-    if (!login?.access_token) return false;
-    save(login);
-    return true;
+    if (error.code==='email_not_confirmed' || error.message.includes('Email not confirmed')) {
+      throw Error('This email belongs to an earlier signup. Confirm that account or use a different email.');
+    }
+    if (error.code!=='invalid_credentials' && !error.message.includes('Invalid login credentials')) throw error;
+    await send('/functions/v1/register-business',{email,password,...details});
+    await signIn(email,password);
+    return;
   }
   // Allow a previously confirmed login to finish an older, incomplete registration.
   save(login);
@@ -76,7 +74,6 @@ export async function registerBusiness(data) {
     save(null);
     throw error;
   }
-  return true;
 }
 export async function acceptInvitation(email,password,ticket) {
   const redirect=encodeURIComponent(location.origin+location.pathname);

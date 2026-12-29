@@ -1031,11 +1031,7 @@ function login(register=false) {
       status();
       if(register) {
         if(data.get('password')!==data.get('confirmation')) throw Error('Passwords do not match.');
-        if(!await registerBusiness(data)) {
-          login();
-          status('Check your email and confirm your address. Your business will be created automatically. Then sign in with your email and password.');
-          return;
-        }
+        await registerBusiness(data);
       } else await signIn(data.get('email'),data.get('password'));
       await refresh();
       if(register) status('Business created. Open Staff & Permissions to add your first branch.');
