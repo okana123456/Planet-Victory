@@ -178,3 +178,27 @@ dialog:has([data-action="old_loan"]) { padding:18px; overflow-wrap:anywhere }
 @media(max-width:380px) {
   [data-action="old_loan"] .pair { grid-template-columns:1fr }
 }
+.deposit-row { padding:14px; margin:14px 0; min-width:0; border:1px solid var(--line); border-radius:12px; overflow-wrap:anywhere }
+.deposit-row legend { font-weight:700; padding:0 8px; max-width:100% }
+.deposit-fields { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:14px; font-size:14px; font-weight:600 }
+.deposit-fields label { margin:0 }
+.deposit-fields strong,.deposit-fields small { display:block }
+.deposit-fields strong { font-size:17px; margin-top:6px }
+.deposit-fields input[type=checkbox] { width:24px; height:24px; vertical-align:middle }
+.deposit-fields input,.deposit-fields select,#meeting input,#meeting select { max-width:100%; min-width:0; font-size:16px }
+.deposit-fields label+label,.deposit-balance+.deposit-balance { margin-top:12px }
+#meeting { min-width:0 }
+#meeting .pair label,dialog .pair label { min-width:0 }
+dialog select,dialog input { min-width:0; max-width:100% }
+dialog { overflow-wrap:anywhere; overscroll-behavior:contain; max-height:90dvh }
+@media(max-width:820px) {
+  .deposit-fields { grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px }
+  #meeting { padding:12px }
+  .deposit-row { padding:10px }
+  .deposit-fields input:not([type=checkbox]),#meeting button,dialog button,.workspace nav button { min-height:44px }
+  .deposit-fields input[type=number] { padding:8px }
+  .workspace nav { overscroll-behavior:contain }
+}
+@media(max-width:350px) {
+  .deposit-fields { grid-template-columns:1fr }
+}

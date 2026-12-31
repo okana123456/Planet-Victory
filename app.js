@@ -162,10 +162,10 @@ async function reviewImports(rows) {
 }
 
 const operations = [
-  ['Dashboard','dashboard'],['Approvals','approvals'],['Groups','groups'],['Members','members'],['Collection Sheet','sheet'],
+  ['Dashboard','dashboard'],['Approvals','approvals'],['Groups','groups'],['Members','members'],['Deposits','sheet'],
   ['Savings','savings'],['Repayments','repayments'],['Active Loans','loans'],['Due & Arrears','arrears'],
   ['Loan Calculator','calculator'],['Inventory','inventory',['submit_orders','manage_inventory','manage_suppliers']],['Suppliers','suppliers','manage_suppliers'],
-  ['Purchases','purchase','manage_suppliers'],['Orders','orders',['submit_orders','approve_orders']],['Remittances','remittance'],['M-Pesa Payments','mpesa'],
+  ['Purchases','purchase','manage_suppliers'],['Loans','orders','submit_orders'],['Remittances','remittance'],['M-Pesa Payments','mpesa'],
   ['Expenses','expense','view_reports'],['Accounting','accounting','admin'],['Reports','reports','view_reports'],
   ['Excess & Charges','excess']
 ];
@@ -175,10 +175,10 @@ let sectionData, sheetGroup='', waiting=0, profileTab='overview';
 const desk=(section,team_id=null,page_no=0,term='')=>rpc('pv_desk',{section,team_id,page_no,term});
 const officeActions=['match','invite'];
 const accountActions=['branch','staff','import'];
-const forms=['group','client','item','vendor','purchase','expense','remittance','mpesa','settings','order','loan','entry','charge','reverse','allocate','employee'];
+const forms=['transfer','exit_member','delete_group','delete_member','group','client','item','vendor','purchase','expense','remittance','mpesa','settings','order','loan','entry','charge','reverse','allocate','employee'];
 const tableActions=['approve_many','confirm','decline','import_items','restock','delete_item','delete_vendor','delete_expense'];
 const operationNames={client:'member',loan:'order',employee:'staff'};
-const permissions={record_savings:'Record savings',record_repayments:'Record loan repayments',submit_orders:'Submit member orders',approve_orders:'Approve or reject other people\u2019s orders',view_reports:'View expenses and reports',manage_inventory:'Manage inventory',manage_suppliers:'Manage suppliers and purchases'};
+const permissions={record_savings:'Record savings',record_repayments:'Record loan repayments',submit_orders:'Submit loan applications',view_reports:'View expenses and reports',manage_inventory:'Manage inventory',manage_suppliers:'Manage suppliers and purchases'};
 const genders=['Male','Female','Other'], relations=['Spouse','Sibling','Parent','Friend','Colleague','Other'];
 const itemCategories=['Kitchen','Bedding','Electronics','Furniture','Other'];
 const expenseCategories=['Transport','Office Supplies','Utilities','Salary','Airtime/Data','Other'];
@@ -226,9 +226,9 @@ const margin=r=>r.cost==null||!r.price?'—':Math.round((r.price-r.cost)/r.price
 const officerCol=col('Officer',r=>r.officer?esc(r.officer):'<span class="warning">Not assigned</span>');
 const lineSales=r=>(r.lines||[]).reduce((sum,l)=>sum+l.quantity*l.price,0);
 const buckets={arrears:['In arrears','red'],today:['Due today','amber'],week:['Due soon','green'],track:['On track','green'],completed:['Paid','grey']};
-const loanColumns=()=>[col('Member',who),col('Group',r=>esc(r.team)),...(state.staff.role==='officer'?[]:[officerCol]),col('Item',r=>esc(r.item)+small(r.legacy_ref?'Imported '+esc(r.legacy_ref):''))];
+const loanColumns=()=>[col('Member',who),col('Group',r=>esc(r.team)),...(state.staff.role==='officer'?[]:[officerCol]),col('Item',r=>esc(r.item)+small(details(r.loan_number,r.terms?.purpose)))];
 const waitingKinds={saving:'Savings',payment:'Loan repayment',loan:'Loan order',charge:'Other charge',remittance:'Remittance'};
-const canDecide=r=>admin()||r.kind==='loan'&&can('approve_orders')&&r.submitted_by!==state.staff.id;
+const canDecide=()=>admin();
 const tables={
   approvals:{title:'Approvals',about:()=>admin()?'Everything waiting for your decision, in one place.':'Entries waiting for approval.',period:'',who:'recorder',group:true,size:50,empty:'Nothing is waiting for approval.',
     tabs:[['all','All'],['saving','Savings'],['payment','Repayments'],['loan','Loan orders'],['charge','Charges'],['remittance','Remittances']],
@@ -249,34 +249,34 @@ const tables={
   groups:{title:'Groups',about:()=>state.staff.role==='officer'?'Groups assigned to you.':'All groups, by meeting day.',period:null,officer:true,
     tabs:[['active','Active'],['inactive','Inactive'],['all','All']],summary:d=>d.total+' groups · '+money(d.amount)+' savings',
     buttons:()=>state.staff.role!=='officer'?btn('group','New group','','primary'):'',
-    columns:()=>[col('#',r=>r.number??''),col('Name',r=>'<strong>'+esc(r.name)+'</strong>'+small(details(r.location))),...branchCol(),col('M-Pesa code',r=>'<code>'+esc(r.code)+'</code>'),col('Meeting day',r=>days[r.weekday-1]+small(r.meeting_time?esc(r.meeting_time.slice(0,5)):'')),
+    columns:()=>[col('Group no',r=>r.number??r.code),col('Name',r=>'<strong>'+esc(r.name)+'</strong>'+small(details(r.location))),...branchCol(),col('M-Pesa code',r=>'<code>'+esc(r.code)+'</code>'),col('Meeting day',r=>days[r.weekday-1]+small(r.meeting_time?esc(r.meeting_time.slice(0,5)):'')),
       ...['chairman','secretary','treasurer'].map(k=>col(k[0].toUpperCase()+k.slice(1),r=>esc(r[k+'_name']||'—')+small(esc(r[k+'_phone']||'')))),
       col('Officer',r=>r.officer_name?esc(r.officer_name):'<span class="warning">Not assigned</span>'),col('Members',r=>r.members,'num'),cash$('Savings','savings'),
-      col('',r=>acts(btn('group_members','Members',r.id),btn('collect','Collect',r.id),state.staff.role!=='officer'?btn('group','Edit',r.id):''))],
+      col('',r=>acts(btn('group_members','Members',r.id),btn('collect','Collect',r.id),state.staff.role!=='officer'?btn('group','Edit',r.id):'',admin()?btn('delete_group','Delete group',r.id):''))],
     sheet:r=>({Number:r.number,Group:r.name,Code:r.code,Day:days[r.weekday-1],Chairman:r.chairman_name,'Chairman phone':r.chairman_phone,Secretary:r.secretary_name,Treasurer:r.treasurer_name,Officer:r.officer_name,Members:r.members,Savings:r.savings})},
   members:{title:'Members',about:()=>'Search by name, ID number, phone or reference.',period:null,group:true,officer:true,
     tabs:[['active','Active'],['inactive','Inactive'],['all','All']],summary:d=>d.total+' members · '+money(d.amount)+' savings · '+money(d.balance)+' loans',
     buttons:()=>oldLoanButton()+(state.staff.role!=='assistant'?btn('client','Register member','','primary'):''),
-    columns:()=>[col('Name',who),col('ID number',r=>esc(r.national_id||'—')),col('Group',r=>esc(r.team)),cash$('Savings','savings'),
+    columns:()=>[col('Name',r=>esc(r.name)+small(esc(r.phone))),col('Member no',r=>esc(r.reference)),col('ID number',r=>esc(r.national_id||'—')),col('Group',r=>esc(r.team)),cash$('Savings','savings'),
       col('Eligibility',r=>badge(r.standing,{Eligible:'green','In arrears':'red'}[r.standing]||'grey')),col('Loan balance',r=>r.balance>0?'<strong>'+money(r.balance)+'</strong>'+small(esc(r.items)):'—','num'),
       col('',r=>btn('profile','View account',r.id))],
     sheet:r=>({Name:r.name,Reference:r.reference,ID:r.national_id,Phone:r.phone,Group:r.team,Savings:r.savings,'Loan balance':r.balance,Due:r.due,Status:r.standing})},
   savings:{title:'Savings Ledger',group:true,who:'recorder',tabs:[['all','All'],['approved','Approved'],['pending','Waiting'],['reversed','Reversed'],['rejected','Rejected']],
-    summary:d=>d.total+' entries · '+money(d.amount)+' approved'+(d.waiting?' · '+money(d.waiting)+' waiting':''),buttons:()=>btn('page','Collection Sheet','sheet')+btn('page','Find member','members'),
+    summary:d=>d.total+' entries · '+money(d.amount)+' approved'+(d.waiting?' · '+money(d.waiting)+' waiting':''),buttons:()=>btn('page','Deposits','sheet')+btn('page','Find member','members'),
     columns:()=>[col('Date',r=>dateLabel(r.day)),col('Member',who),col('Group',r=>esc(r.team)),cash$('Amount','amount'),col('Source',r=>({shop:'Shop deposit',mpesa:'M-Pesa'}[r.source]||'Meeting')+small(details(r.ref,r.note))),
       col('Status',r=>statusBadge(r.status)),col('Recorded by',r=>esc(r.recorded_by)),col('',r=>acts(btn('profile','View account',r.client),admin()&&r.status==='approved'?btn('reverse','Reverse',r.id):''))],
     sheet:r=>({Date:r.day,Member:r.name,Reference:r.reference,Group:r.team,Amount:r.amount,Source:{shop:'Shop deposit',mpesa:'M-Pesa'}[r.source]||'Meeting',Status:r.status,Note:r.note,'Recorded by':r.recorded_by})},
   loans:{title:'Active Loans',period:'',group:true,officer:true,tabs:[['active','Active'],['completed','Completed'],['all','All']],
     buttons:oldLoanButton,
     summary:d=>d.total+' loans · '+money(d.amount)+' balance · '+money(d.due)+' due',
-    columns:()=>[...loanColumns(),col('Loan value',r=>r.price==null?'—':money(r.price),'num'),cash$('Weekly','weekly'),
-      col('Paid',r=>money(r.paid)+`<div class="bar"><i style="width:${Math.min(100,Math.round(r.paid/r.opening*100))}%"></i></div>`,'num'),cash$('Balance','balance'),
+    columns:()=>[...loanColumns(),col('Principal',r=>r.price==null?'—':money(r.price),'num'),col('Processing fee',r=>r.terms?money(r.terms.fee):'—','num'),col('Interest',r=>r.interest==null?'—':money(r.interest),'num'),cash$('Weekly','weekly'),cash$('Total outstanding','opening'),
+      col('Paid',r=>money(r.paid)+`<div class="bar"><i style="width:${Math.min(100,Math.round(r.paid/r.opening*100))}%"></i></div>`,'num'),cash$('Remaining balance','balance'),cash$('Excess credit','credit'),
       col('Due',r=>r.due>0?'<strong class="warning">'+money(r.due)+'</strong>':'—','num'),col('Issued',r=>dateLabel(r.issued)),
       col('',r=>acts(btn('profile','View account',r.client),btn('schedule','Schedule',r.id),r.due>0?btn('letter','Demand letter',r.id):''))],
-    sheet:r=>({Member:r.name,Phone:r.phone,Group:r.team,Officer:r.officer,Item:r.item,'Loan value':r.price,Weekly:r.weekly,Paid:r.paid,Balance:r.balance,Due:r.due,Issued:r.issued,'Next due':r.balance>0?r.next_due:''})},
+    sheet:r=>({Member:r.name,Phone:r.phone,Group:r.team,Officer:r.officer,Item:r.item,'Loan no':r.loan_number,Purpose:r.terms?.purpose,Principal:r.price,'Processing fee':r.terms?.fee,Interest:r.interest,Weekly:r.weekly,'Total outstanding':r.opening,Paid:r.paid,Balance:r.balance,'Excess credit':r.credit,Due:r.due,Issued:r.issued,'Next due':r.balance>0?r.next_due:''})},
   arrears:{title:'Due & Arrears',about:()=>'Missed payments and coming collections.',period:'',periodLabel:'Loan issued',group:true,officer:true,
     tabs:[['arrears','In arrears'],['today','Due today'],['week','Due next 7 days'],['all','All active']],summary:d=>d.total+' loans · '+money(d.due)+' due · '+money(d.amount)+' balance',
-    buttons:()=>btn('page','Collection Sheet','sheet'),empty:'No loans here.',
+    buttons:()=>btn('page','Deposits','sheet'),empty:'No loans here.',
     columns:()=>[...loanColumns(),col('Due now',r=>r.due>0?'<strong class="warning">'+money(r.due)+'</strong>':'—','num'),cash$('Weekly','weekly'),cash$('Balance','balance'),col('Next due',r=>dateLabel(r.next_due)),
       col('Status',r=>badge(...buckets[r.bucket])),col('',r=>acts(btn('profile','View account',r.client),r.due>0?btn('letter','Demand letter',r.id):''))],
     sheet:r=>({Member:r.name,Phone:r.phone,Group:r.team,Officer:r.officer,Item:r.item,'Due now':r.due,Weekly:r.weekly,Balance:r.balance,'Next due':r.next_due,Status:buckets[r.bucket][0]})},
@@ -300,12 +300,13 @@ const tables={
     columns:()=>[col('Date',r=>dateLabel(r.on_date)),col('Supplier',r=>esc(r.supplier||'—')),...branchCol(),col('Invoice',r=>esc(r.invoice||'—')),col('Items',r=>esc(r.description)),col('Units',r=>r.quantity,'num'),cash$('Total cost','amount'),
       col('Expected sales',r=>money(lineSales(r)),'num'),col('Expected profit',r=>money(lineSales(r)-r.amount),'num'),col('Received by',r=>esc(r.recorded_by)),col('',r=>btn('purchase_detail','View',r.id))],
     sheet:r=>({Date:r.on_date,Supplier:r.supplier,Invoice:r.invoice,Items:r.description,Units:r.quantity,'Total cost':r.amount,'Expected sales':lineSales(r),'Expected profit':lineSales(r)-r.amount,'Received by':r.recorded_by})},
-  orders:{title:'Orders',about:()=>'Orders are approved under Approvals.',group:true,who:'recorder',period:'',tabs:[['pending','Waiting'],['approved','Issued'],['rejected','Rejected'],['all','All']],
-    summary:d=>d.total+' orders · '+money(d.amount),buttons:()=>can('submit_orders')?btn('order','New order','','primary'):'',empty:'No orders here.',
-    columns:()=>[col('Date',r=>dateLabel(r.day)),col('Member',who),col('Group',r=>esc(r.team)),col('Item',r=>esc(r.details.item)+small(esc(r.details.note||''))),col('Qty',r=>(r.details.items||[{quantity:1}]).reduce((n,i)=>n+i.quantity,0),'num'),cash$('Price','amount'),
-      col('Weekly',r=>money(r.details.weekly)+small(r.details.weeks+' weeks'),'num'),col('Status',r=>r.status==='approved'?badge('Issued','green'):statusBadge(r.status)),col('Recorded by',r=>esc(r.recorded_by)),
+  orders:{title:'Loans',about:()=>'Select a group and applicant. The super admin issues loans under Approvals.',group:true,who:'recorder',period:'',tabs:[['pending','Waiting'],['approved','Issued'],['rejected','Rejected'],['all','All']],
+    summary:d=>d.total+' applications · '+money(d.amount),buttons:()=>can('submit_orders')?btn('loan','Apply for loan','','primary')+btn('order','From inventory'):'',empty:'No applications here.',
+    columns:()=>[col('Date',r=>dateLabel(r.day)),col('Member',who),col('Group',r=>esc(r.team)),col('Item',r=>esc(r.details.item)+small(details(r.details.purpose,r.details.note))),col('Loan no',r=>esc(r.loan_number||'—')),cash$('Principal','amount'),
+      col('Processing fee',r=>money(r.details.fee),'num'),col('Interest',r=>money(r.details.interest)+small(r.details.monthly_rate!=null?r.details.monthly_rate+'% monthly':''),'num'),
+      col('Weekly',r=>money(r.details.weekly)+small(r.details.weeks+' weeks'),'num'),col('Total outstanding',r=>money(r.details.opening),'num'),cash$('Total paid','paid'),cash$('Remaining balance','balance'),col('Status',r=>r.status==='approved'?badge('Issued','green'):statusBadge(r.status)),col('Recorded by',r=>esc(r.recorded_by)),
       col('',r=>acts(r.status==='pending'&&admin()?btn(r.details.items?'order':'loan','Edit',r.id):'',btn('profile','View account',r.client)))],
-    sheet:r=>({Date:r.day,Member:r.name,Group:r.team,Item:r.details.item,Price:r.amount,Weekly:r.details.weekly,Weeks:r.details.weeks,Status:r.status==='approved'?'issued':r.status,'Recorded by':r.recorded_by})},
+    sheet:r=>({Date:r.day,Group:r.team,'Client name':r.name,'Member no':r.reference,Phone:r.phone,Product:r.details.item,Purpose:r.details.purpose,Principal:r.amount,'Processing fee':r.details.fee,'Monthly rate':r.details.monthly_rate,Interest:r.details.interest,Weekly:r.details.weekly,'Loan term':r.details.weeks,Sign:r.details.signature,'Loan no':r.loan_number,'Total outstanding':r.details.opening,'Total paid':r.paid,'Remaining balance':r.balance,Status:r.status,'Recorded by':r.recorded_by})},
   remittance:{title:'Remittances',about:()=>admin()?'Confirm new remittances under Approvals.':'After the meeting, record the amount the chairman sent to the Paybill. The admin then confirms it.',group:true,who:'recorder',
     tabs:[['all','All'],['pending','Waiting'],['confirmed','Confirmed'],['rejected','Rejected']],summary:d=>d.total+' remittances · '+money(d.amount),buttons:()=>btn('remittance','Record remittance','','primary'),
     columns:()=>[col('Meeting date',r=>dateLabel(r.on_date)),col('Group',r=>esc(r.team_name)+small('Code '+esc(r.code))),col('M-Pesa code',r=>'<code>'+esc(r.description)+'</code>'),col('Expected',r=>r.expected==null?'—':money(r.expected),'num'),cash$('Received','amount'),
@@ -480,7 +481,7 @@ function dashboard(data,savings) {
   const pickers=`<div class="chips"><select id="care-issued" aria-label="Loan issued">${[['','Issued any time'],['week','Issued in last 7 days'],['month','Issued in last month'],['quarter','Issued in last 3 months'],['half','Issued in last 6 months']].map(([v,t])=>`<option value="${v}" ${v===(f.issued||'')?'selected':''}>${t}</option>`).join('')}</select>${
     choices$('care-officer','All officers',setup.officers.map(o=>[o.id,o.name]),f.officer)}${btn('page','View all','arrears')}</div>`;
   screen.innerHTML=`<div class="row"><div><h1>Dashboard</h1><small>${dateLabel(state.today)} · ${esc(state.business)}</small></div>
-    <div class="actions">${btn('page','Collection Sheet','sheet')}${btn('page','Approvals ('+waiting+')','approvals','primary')}</div></div>${dashboardBar(data)}`+
+    <div class="actions">${btn('page','Deposits','sheet')}${btn('page','Approvals ('+waiting+')','approvals','primary')}</div></div>${dashboardBar(data)}`+
     cards([['Savings collected',money(data.saved)+small(count(savings.total,'entry','entries'))],['All-time savings',money(data.saved_ever)+small(money(data.savings_balance)+' held now')],expectedCard(data),repaidCard(data),
       ['Active loans outstanding',money(data.outstanding)+small(count(data.active,'loan'))],['Due to date',money(data.due)],['Members',data.members+small(data.eligible+' eligible for a loan')],['Groups',data.groups+small(data.groups_active+' active')],
       ...(admin()?[['Inventory value',money(data.stock_value)+small(count(data.stock_items,'item'))]]:[]),['Loans issued',money(data.issued_value)+small(count(data.issued,'loan'))],['Waiting for approval',waiting]])+
@@ -493,7 +494,7 @@ function dashboard(data,savings) {
 function officerDashboard(data) {
   const mine=data.mine;
   screen.innerHTML=`<div class="row"><div><h1>My dashboard</h1><small>${esc(state.staff.name)} · ${dateLabel(state.today)}</small></div>
-    <div class="actions">${btn('page','Members','members')}${btn('page','Collection Sheet','sheet','primary')}</div></div>${dashboardBar(data)}`+
+    <div class="actions">${btn('page','Members','members')}${btn('page','Deposits','sheet','primary')}</div></div>${dashboardBar(data)}`+
     cards([['My groups',data.groups_active],['Savings collected',money(data.saved)],repaidCard(data),expectedCard(data),['Active loans I manage',data.active],['Outstanding balance',money(data.outstanding)+small(money(data.due)+' due')],['Loans issued today',money(data.issued_today)],
       ['My entries waiting',mine.savings+mine.repayments+small([mine.savings?'Savings '+money(mine.savings_amount)+' ('+mine.savings+')':'',mine.repayments?'Repayments '+money(mine.repayments_amount)+' ('+mine.repayments+')':''].filter(Boolean).join('<br>')||'Nothing waiting')]])+
     block('My groups',table([col('Group',r=>'<strong>'+esc(r.name)+'</strong>'),col('Meeting day',r=>days[r.weekday-1]+small(r.meeting_time?esc(r.meeting_time.slice(0,5)):'')),col('Members',r=>r.members,'num'),cash$('Total savings','savings'),cash$('Savings today','saved_today'),cash$('Repayments today','repaid_today'),col('',r=>btn('collect','Collect',r.id))],data.my_groups,'No groups assigned.'))+
@@ -507,17 +508,17 @@ function accounting(data) {
     cards([['Money in',money(income)],['Money out',money(spent)],['Net cash movement',money(income-spent)],['Loans issued',money(data.issued_value)+small(data.issued+' loans')]])+'<div class="pair top">'+
     panel('Money in',money$('Savings received',data.saved)+money$('Loan repayments',data.repaid)+money$('Registration fees',data.registration)+money$('Other charges',data.charges))+
     panel('Money out',money$('Stock purchased',data.purchases)+money$('Operating expenses',data.expenses))+
-    panel('Loans issued',money$('Item value',data.issued_value)+money$('Interest expected',data.issued_interest)+money$('Deposits taken',data.deposits,'From member savings')+money$('Processing fees',data.fees,'From member savings')+money$('Cost of stock issued',data.goods_cost,'At current buying prices'))+
+    panel('Loans issued',money$('Item value',data.issued_value)+money$('Interest expected',data.issued_interest)+money$('Historical deposits',data.deposits,'Previously deducted from savings')+money$('Financed processing fees',data.financed_fees,'Included in new loans')+money$('Historical fees',data.fees,'Previously deducted from savings')+money$('Cost of stock issued',data.goods_cost,'At current buying prices'))+
     panel('Position today',money$('Loans outstanding',data.outstanding)+money$('Member savings held',data.savings_balance)+money$('Excess credit held',data.excess_balance)+money$('Inventory at cost',data.stock_cost)+money$('Inventory at loan price',data.stock_value)+
       money$('Remittances confirmed',data.remitted,'In this period')+money$('Remittances waiting',data.remit_waiting,'In this period'))+'</div>'+
     block('Collections by group',table([col('Group',r=>'<strong>'+esc(r.name)+'</strong>'),cash$('Savings','savings'),cash$('Repayments','repayments'),cash$('Total','total')],data.by_group,'No collections in this period.'));
   sectionData=[['Savings received',data.saved],['Loan repayments',data.repaid],['Registration fees',data.registration],['Other charges',data.charges],['Total money in',income],['Stock purchased',data.purchases],['Operating expenses',data.expenses],['Total money out',spent],['Net cash movement',income-spent],
-    ['Loans issued',data.issued_value],['Interest expected',data.issued_interest],['Deposits taken from savings',data.deposits],['Processing fees from savings',data.fees],['Loans outstanding today',data.outstanding],['Member savings held today',data.savings_balance],['Inventory at cost',data.stock_cost]].map(([Item,Amount])=>({Item,Amount}));
+    ['Loans issued',data.issued_value],['Interest expected',data.issued_interest],['Deposits taken from savings',data.deposits],['Financed processing fees',data.financed_fees],['Historical fees',data.fees],['Loans outstanding today',data.outstanding],['Member savings held today',data.savings_balance],['Inventory at cost',data.stock_cost]].map(([Item,Amount])=>({Item,Amount}));
 }
-const reportKinds=[['savings','Savings entries across groups and members'],['repayments','Every loan repayment recorded'],['loans','Balances, payments and amounts due'],['members','Members with contacts, savings and loans'],['groups','Officials, members and savings by group'],['inventory','Stock quantities, cost and loan values'],['orders','Every order and its status']];
+const reportKinds=[['savings','Savings entries across groups and members'],['repayments','Every loan repayment recorded'],['loans','Balances, payments and amounts due'],['members','Members with contacts, savings and loans'],['groups','Officials, members and savings by group'],['inventory','Stock quantities, cost and loan values'],['orders','Loan applications and their status']];
 const reportFilter=key=>({period:'',status:['members','loans','groups','inventory','orders'].includes(key)?'all':''});
 function reports() {
-  const allowed=reportKinds.filter(([key])=>!['orders','inventory'].includes(key)||can('submit_orders')||can('approve_orders')&&key==='orders'||can('manage_inventory')&&key==='inventory');
+  const allowed=reportKinds.filter(([key])=>!['orders','inventory'].includes(key)||can('submit_orders')||can('manage_inventory')&&key==='inventory');
   screen.innerHTML='<h1>Reports</h1><small>Preview or export all records.</small><div class="tiles">'+allowed.map(([key,about])=>`<section class="panel"><h2>${tables[key].title.replace('Active Loans','Loans')}</h2><p class="muted">${about}</p><div class="actions">${btn('report_preview','Preview',key)}${btn('report_export','Export to Excel',key,'primary')}</div></section>`).join('')+'</div>';
 }
 async function previewReport(key) {
@@ -563,71 +564,153 @@ function demandLetter(l) {
     <p style="margin-top:48px">_____________________________<br>For ${esc(state.business)}</p></body></html>`);
   page$.document.close();
 }
+const loanTerm=weeks=>pair(must('months','Loan term (months)',weeks?weeks/4:'','number',
+  'min="0.25" step="0.25" max="'+setup.rules.max_weeks/4+'" inputmode="decimal"'),
+  opt('weekly','Weekly payment (KSh)','','number','readonly'));
 function calculator() {
-  screen.innerHTML='<h1>Loan Calculator</h1><div class="panel"><div class="pair">'+amount('price','Item price (KSh)')+opt('weeks','Number of weeks','','number','min="1" step="1"')+amount('weekly','Weekly payment (KSh)')+'</div><p class="muted">'+
-    `${setup.rules.interest_rate}% monthly flat interest · ${setup.rules.deposit_rate}% deposit · ${setup.rules.fee_rate}% processing fee`+'</p><div id="quote" class="quote"></div></div>';
+  screen.innerHTML='<h1>Loan Calculator</h1><div class="panel">'+amount('price','Principal amount (KSh)')+loanTerm()+'<p class="muted">'+
+    `${setup.rules.interest_rate}% monthly flat interest · ${setup.rules.deposit_rate}% savings requirement · ${setup.rules.fee_rate}% processing fee`+'</p><div id="quote" class="quote"></div></div>';
   screen.oninput=event=>preview(screen,event);
 }
 function settings(data) {
   screen.innerHTML='<div class="row"><h1>Settings</h1>'+btn('settings','Edit settings')+'</div>'+
     panel('Business',line(esc(state.business),'Contact',esc(data.contact||'—'))+line('Paybill','For group remittances',esc(data.paybill||'—')))+
-    panel('Lending rules',line('Interest','Flat rate on the full item price',data.interest_rate+'% monthly')+line('Deposit and processing fee','Deducted from savings at issue',data.deposit_rate+'% + '+data.fee_rate+'%')+
+    panel('Lending rules',line('Interest','Flat rate on the full item price',data.interest_rate+'% monthly')+line('Savings requirement','Savings stay in the member account',data.deposit_rate+'%')+line('Processing fee','Added to the loan',data.fee_rate+'%')+
       line('Registration fee','Once per member',money(data.registration_fee))+line('Minimum meeting saving','Per member',money(data.min_saving))+
       line('Loans','Maximum per member',data.max_loans+' active · '+data.max_weeks+' weeks'));
 }
 
 function collection(data) {
   const group=state.groups.find(g=>g.id===sheetGroup);
-  const box=(label,loan,client)=>`<input type="number" inputmode="decimal" min="0" step=".01" placeholder="0" aria-label="${label}" data-client="${client}" ${loan?`data-loan="${loan}"`:''}>`;
-  const sum=(c,k)=>c.loans.reduce((n,l)=>n+l[k],0);
-  const rows=data.length?'<div class="table-wrap">'+table([col('Name',c=>'<strong>'+esc(c.name)+'</strong>'+small(money(c.savings)+' saved')),col('Loan balance',c=>c.loans.length?money(sum(c,'balance')):'—','num'),
-    col('Weekly payment',c=>c.loans.length?money(c.loans.reduce((n,l)=>n+Math.min(l.weekly,l.balance),0)):'—','num'),
-    col('Amount paid',c=>c.loans.map(l=>(c.loans.length>1?small(esc(l.item)):'')+box('Repayment for '+esc(c.name)+' '+esc(l.item),l.id,c.id)).join('')||'<small>No loan</small>','entry'),
-    col('Saving paid',c=>box('Savings for '+esc(c.name),'',c.id),'entry'),col('Amount due',c=>c.loans.length?`<strong class="${sum(c,'due')?'warning':'credit'}">${money(sum(c,'due'))}</strong>`:'—','num')],data)+'</div>':'';
-  screen.innerHTML=`<div class="row"><h1>Collection Sheet</h1>${data.length?btn('export','Download sheet'):''}</div>
+  const amountInput=(c,l)=>`<input type="number" inputmode="decimal" min="0" step=".01" placeholder="0"
+    aria-label="${l?'Repayment':'Savings'} for ${esc(c.name)}${l?' '+esc(l.item):''}" data-client="${c.id}" ${l?'data-loan="'+l.id+'"':''}>`;
+  const rows=data.map((c,i)=>`<fieldset class="deposit-row" data-member="${c.id}">
+    <legend>${i+1}. ${esc(c.name)} · ${esc(c.reference)}</legend>
+    <div class="deposit-fields">
+      <label>Receipt no<input data-ref maxlength="60" autocomplete="off"></label>
+      <label>Savings paid (KSh)${can('record_savings')?amountInput(c):'—'}</label>
+      <div>Total savings<strong data-total></strong><small data-waiting></small></div>
+      <div>New loan<strong data-new></strong></div>
+      <div>Loan paid (KSh)${c.loans.map(l=>`<label>${esc(l.item)} · ${esc(l.number)}
+        <small>Due ${money(l.due)} · Weekly ${money(l.weekly)}</small>
+        ${can('record_repayments')?amountInput(c,l):'—'}</label>`).join('')||'<small>No active loan</small>'}</div>
+      <div>Loan balance${c.loans.map(l=>`<div class="deposit-balance"><small>${esc(l.item)}</small>
+        <strong data-balance="${l.id}"></strong><small data-credit="${l.id}"></small></div>`).join('')||'<strong>—</strong>'}</div>
+      <label>Treasurer sign<input data-treasurer placeholder="Name or initials" maxlength="80"></label>
+      <label>Officer sign<small>${esc(state.staff.name)}</small><input type="checkbox" data-signed> Confirm</label>
+    </div></fieldset>`).join('');
+  screen.innerHTML=`<div class="row"><h1>Deposits</h1>${data.length?acts(btn('export','Download Excel'),btn('deposit_import','Fill from Excel')):''}</div>
     <form id="meeting" class="panel"><div class="pair">${select('team','Group',activeGroups().map(g=>[g.id,g.name+' · '+days[g.weekday-1]]))}
     ${must('meeting','Meeting date',group?meetingDate(group.weekday):state.today,'date','max="'+state.today+'"')}</div>
-    ${group?rows||'<p>No members in this group.</p>':'<p class="muted">Select a group to record its weekly collections.</p>'}
-    ${data.length?'<p id="sum" class="quote"></p><button type="submit">'+(admin()?'Save collections':'Submit for approval')+'</button>':''}</form>`;
+    ${group?rows||'<p>No members in this group.</p>':'<p class="muted">Choose a group to see its members.</p>'}
+    ${data.length?'<p id="sum" class="quote"></p><button type="submit">Save collections</button>':''}</form>`;
   const meeting=$('meeting');
   meeting.elements.team.value=sheetGroup;
   meeting.elements.team.onchange=()=>{sheetGroup=meeting.elements.team.value;openSection().catch(showError)};
   const token=crypto.randomUUID();
   meeting.oninput=()=>{
-    const add=type=>Array.from(meeting.querySelectorAll(type)).reduce((sum,i)=>sum+Number(i.value||0),0);
-    if($('sum')) $('sum').textContent=`Repayments ${money(add('[data-loan]'))} · Savings ${money(add('[data-client]:not([data-loan])'))} · Total ${money(add('[data-client]'))}`;
+    let savings=0,repayments=0;
+    for(const c of data) {
+      const row=meeting.querySelector('[data-member="'+c.id+'"]');
+      const saving=Number(row.querySelector('[data-client]:not([data-loan])')?.value||0);
+      savings+=saving;
+      row.querySelector('[data-total]').textContent=money(c.savings+(admin()?saving:0));
+      const pending=c.waiting_savings+(admin()?0:saving);
+      row.querySelector('[data-waiting]').textContent=pending?money(pending)+' awaiting approval':'';
+      const issued=c.loans.filter(l=>l.issued===meeting.elements.meeting.value);
+      row.querySelector('[data-new]').textContent=issued.length?money(issued.reduce((n,l)=>n+l.opening,0)):'—';
+      for(const l of c.loans) {
+        const amount=Number(row.querySelector('[data-loan="'+l.id+'"]')?.value||0);
+        repayments+=amount;
+        const applied=Math.min(l.due,amount);
+        row.querySelector('[data-balance="'+l.id+'"]').textContent=money(l.balance-applied);
+        row.querySelector('[data-credit="'+l.id+'"]').textContent=money(l.credit+amount-applied)+' excess';
+      }
+    }
+    if($('sum')) $('sum').textContent='Savings '+money(savings)+' · Repayments '+money(repayments)+' · Total '+money(savings+repayments);
   };
+  meeting.oninput();
   meeting.onsubmit=async e=>{
     e.preventDefault();
     if(busy) return;
-    const rows=Array.from(meeting.querySelectorAll('[data-client]')).filter(i=>Number(i.value)>0)
-      .map(i=>({...i.dataset,kind:i.dataset.loan?'payment':'saving',amount:i.value}));
+    const rows=Array.from(meeting.querySelectorAll('[data-client]')).filter(i=>Number(i.value)>0).map(i=>{
+      const row=i.closest('fieldset');
+      return {...i.dataset,kind:i.dataset.loan?'payment':'saving',amount:i.value,ref:row.querySelector('[data-ref]').value.trim(),
+        treasurer:row.querySelector('[data-treasurer]').value.trim(),officer_signed:row.querySelector('[data-signed]').checked};
+    });
     if(!rows.length) return status('Enter at least one payment or saving.',true);
     if(rows.some(r=>r.kind==='saving'&&Number(r.amount)<setup.rules.min_saving)) return status('Minimum meeting saving is '+money(setup.rules.min_saving)+' per member.',true);
-    if((new Date(meeting.elements.meeting.value+'T12:00:00Z').getUTCDay()+6)%7+1!==group.weekday) return status('This group meets on '+days[group.weekday-1]+'. Choose a matching date.',true);
+    const day=meeting.elements.meeting.value;
+    if((new Date(day+'T12:00:00Z').getUTCDay()+6)%7+1!==group.weekday) return status('This group meets on '+days[group.weekday-1]+'. Choose a matching date.',true);
     busy=true;
     const submit=meeting.querySelector('button[type=submit]');
     submit.disabled=true;
     try {
-      const saved=await submitQueued('pv_save',{operation:'sheet',data:{team:sheetGroup,meeting:meeting.elements.meeting.value,rows},token},
-        group.name+' · '+dateLabel(meeting.elements.meeting.value)+' · '+rows.length+' collections');
+      const saved=await submitQueued('pv_save',{operation:'sheet',data:{team:sheetGroup,meeting:day,rows},token},
+        group.name+' · '+dateLabel(day)+' · '+rows.length+' collections');
       if(!saved) {
         meeting.querySelectorAll('input,select,button').forEach(input=>input.disabled=true);
         status('Collections saved on this device. Check the status above.');
         return;
       }
-      if(!admin()) page='approvals';
-      sheetGroup='';
       await refresh();
-      status(rows.length+(admin()?' entries posted to member accounts.':' entries sent for super admin approval.'));
+      const pending=rows.filter(r=>!admin()&&(r.kind==='saving'||state.staff.role!=='officer')).length;
+      status(pending?(rows.length-pending)+' posted · '+pending+' awaiting super admin approval.':rows.length+' entries posted to member accounts.');
     } catch(error) {showError(error);submit.disabled=false}
     finally {busy=false}
   };
 }
 const number$=text=>text===''?'':Number(text);
 async function exportSheet() {
-  const meeting=$('meeting'), group=state.groups.find(g=>g.id===sheetGroup), entered=(c,l)=>number$(meeting.querySelector(`[data-client="${c.id}"]${l?`[data-loan="${l.id}"]`:':not([data-loan])'}`).value);
-  await toExcel('Collection '+group.name,sectionData.flatMap(c=>(c.loans.length?c.loans:[null]).map((l,i)=>({Group:group.name,Date:meeting.elements.meeting.value,Member:c.name,Reference:c.reference,Item:l?.item||'','Loan balance':l?.balance??'','Weekly payment':l?.weekly??'','Amount due':l?.due??'','Amount paid':l?entered(c,l):'','Saving paid':i?'':entered(c)}))));
+  const meeting=$('meeting'), group=state.groups.find(g=>g.id===sheetGroup);
+  const rows=sectionData.flatMap(c=>{
+    const row=meeting.querySelector('[data-member="'+c.id+'"]');
+    const value=key=>row.querySelector(key)?.value||'';
+    return (c.loans.length?c.loans:[null]).map((l,i)=>({
+      Group:group.name,Date:meeting.elements.meeting.value,'Member no':c.reference,Member:c.name,
+      'Receipt no':value('[data-ref]'),'Savings paid':i?'':number$(value('[data-client]:not([data-loan])')),
+      'Total savings':c.savings,'New loan':l?.issued===meeting.elements.meeting.value?l.opening:'',
+      'Loan no':l?.number||'',Product:l?.item||'','Loan paid':l?number$(value('[data-loan="'+l.id+'"]')):'',
+      'Loan balance':l?.balance??'','Excess credit':l?.credit??'','Treasurer sign':value('[data-treasurer]'),
+      'Officer sign':row.querySelector('[data-signed]').checked?state.staff.name:''
+    }));
+  });
+  await toExcel('Deposits '+group.name,rows);
+}
+function importDeposits() {
+  const input=document.createElement('input');
+  input.type='file';
+  input.accept='.xlsx,.xls';
+  const meeting=$('meeting');
+  input.onchange=async()=>{
+    if(!input.files.length) return;
+    try {
+      const X=await withExcel(), book=X.read(await input.files[0].arrayBuffer());
+      const rows=X.utils.sheet_to_json(book.Sheets[book.SheetNames[0]],{defval:'',raw:false});
+      if(!meeting.isConnected) return;
+      const changes=new Map();
+      const group=state.groups.find(g=>g.id===sheetGroup);
+      for(const [i,row] of rows.entries()) {
+        const c=sectionData.find(m=>nameKey(m.reference)===nameKey(row['Member no']));
+        if(!c||row.Group!==group.name||row.Date!==meeting.elements.meeting.value) throw Error('Check the group, date and member number on row '+(i+2)+'.');
+        const field=meeting.querySelector('[data-member="'+c.id+'"]');
+        const loan=c.loans.find(l=>l.number===row['Loan no']);
+        for(const [name,selector] of [['Savings paid','[data-client]:not([data-loan])'],['Loan paid','[data-loan="'+loan?.id+'"]'],['Receipt no','[data-ref]'],['Treasurer sign','[data-treasurer]']]) {
+          const value=String(row[name]??'').trim();
+          if(!value) continue;
+          const target=field.querySelector(selector);
+          if(!target||target.type==='number'&&!/^\d{1,12}(\.\d{1,2})?$/.test(value)) throw Error('Check '+name+' on row '+(i+2)+'.');
+          if(changes.has(target)&&(target.type==='number'||changes.get(target)!==value)) throw Error('Repeated '+name+' on row '+(i+2)+'.');
+          changes.set(target,value);
+        }
+      }
+      if(!changes.size) throw Error('Enter collections in the downloaded template first.');
+      for(const [target,value] of changes) target.value=value;
+      meeting.oninput();
+      status('Excel entries loaded. Review the amounts and confirm the officer signatures before saving.');
+    } catch(error) {showError(error)}
+  };
+  input.click();
 }
 async function matchForm(action,id) {
   const {payments}=await desk('choices');
@@ -646,6 +729,7 @@ function show(action,id,title,html,label='Save') {
   form.dataset.id=id;
   form.dataset.token=crypto.randomUUID();
   reviewed=[];
+  delete form.dataset.savings;
   form.oninput=form.onchange=null;
   collect=null;
   dialog.showModal();
@@ -676,13 +760,79 @@ const rowValues=host=>Array.from(host.children).map(row=>Object.fromEntries(Arra
 const cell=(name,label,value='',type='text',attrs='')=>`<label>${label}<input data-f="${name}" type="${type}" value="${esc(value)}" ${attrs}></label>`;
 const cellSelect=(name,label,options,value='',attrs='')=>`<label>${label}<select data-f="${name}" ${attrs}>${options.map(([id,text])=>`<option value="${esc(id)}" ${id===value?'selected':''}>${esc(text)}</option>`).join('')}</select></label>`;
 
+async function memberAction(action,id,row) {
+  if(!admin()) throw Error('Super admin access required.');
+  if(action==='delete_group'||action==='delete_member') {
+    const group=action==='delete_group';
+    const name=group?row.name:profile.client.name;
+    const message=group?'Only an empty group without transactions can be deleted.':
+      'Only a member without financial history can be deleted. Use Exit member to close an account with history.';
+    show(action,id,group?'Delete group':'Delete member','<p class="quote">'+esc(name)+'</p><p>'+message+'</p>','Confirm deletion');
+    return;
+  }
+  const c=profile.client;
+  const loans=profile.loans.filter(l=>l.balance>0);
+  const credits=profile.extra.credits;
+  const balance=loans.reduce((sum,l)=>sum+l.balance,0);
+  if(action==='exit_member') {
+    const pending=profile.extra.receipts.some(r=>r.status==='pending');
+    const stop=balance||profile.excess||pending;
+    const summary='<p class="quote">'+esc(c.name)+' · Savings '+money(profile.savings)+'<br>Loans '+money(balance)+' · Excess '+money(profile.excess)+'</p>';
+    if(stop) {
+      show(action,'','Exit member',summary+'<p>Clear outstanding loans, excess credit and pending entries before closing the account.</p>'+
+        (balance?'<p>Use Transfer funds to apply savings or a contribution from another member in the group.</p>':''));
+      $('submit').hidden=true;
+      return;
+    }
+    const group=state.groups.find(g=>g.id===c.team);
+    const items=profile.savings>0?(await desk('choices')).items.filter(i=>i.branch===group.branch&&i.stock>0&&i.price===profile.savings):[];
+    const asset=profile.savings>0?items.length?choose('item','Asset to hand over',items.map(i=>[i.id,i.name+' · '+money(i.price)])):
+      '<p class="warning">Add an available asset worth '+money(profile.savings)+' to this branch’s inventory first.</p>':'';
+    show(action,'','Exit member',summary+asset+tick('confirmed','Confirm the final balance and close this account',false,'required'),'Close account');
+    $('submit').hidden=profile.savings>0&&!items.length;
+    return;
+  }
+  const members=await desk('sheet',c.team);
+  const options=members.map(m=>[m.id,m.name+' · '+m.reference]);
+  const sources=[['savings','Savings · '+money(profile.savings)],['contribution','New cash contribution for another member'],...profile.loans.filter(l=>credits[l.id]>0)
+    .map(l=>[l.id,l.item+' · Excess '+money(credits[l.id])])];
+  show(action,'','Transfer funds','<p class="quote">From '+details(c.name,c.reference)+'</p>'+
+    choose('from','Source account',sources,'savings')+choose('target','To member in this group',options,c.id)+
+    '<div id="destination"></div>'+amount('amount','Amount (KSh)')+must('reason','Reason')+
+    '<p class="muted">The transfer is recorded on both accounts. A loan payment reduces the balance immediately.</p>','Confirm transfer');
+  const destinations=()=>{
+    const recipient=members.find(m=>m.id===form.elements.target.value);
+    const own=recipient?.id===c.id;
+    const cashContribution=form.elements.from.value==='contribution';
+    const targets=cashContribution||own&&form.elements.from.value==='savings'?[]:[['savings','Savings']];
+    for(const l of recipient?.loans||[]) {
+      if((!cashContribution||!own)&&l.id!==form.elements.from.value&&l.balance>l.credit) targets.push([l.id,l.item+' · '+money(l.balance-l.credit)+' remaining']);
+    }
+    $('destination').innerHTML=choose('to','Destination account',targets,targets.length===1?targets[0][0]:'');
+    if(cashContribution) $('destination').insertAdjacentHTML('beforeend',must('ref','Cash receipt number'));
+    if(!targets.length) $('destination').insertAdjacentHTML('beforeend','<p class="muted">Select another member or a different source account.</p>');
+    form.elements.amount.max=cashContribution?'':form.elements.from.value==='savings'?profile.savings:credits[form.elements.from.value];
+  };
+  form.onchange=e=>{if(['target','from'].includes(e.target.name)) destinations()};
+  destinations();
+  collect=data=>{
+    data.source=['savings','contribution'].includes(data.from)?data.from:'excess';
+    data.destination=data.to==='savings'?'savings':'loan';
+    if(data.source==='excess') data.source_loan=data.from;
+    if(data.destination==='loan') data.target_loan=data.to;
+    delete data.from;
+    delete data.to;
+  };
+}
+
 async function openForm(action,id) {
   const row=id&&Array.isArray(sectionData)?sectionData.find(r=>r.id===id)||{}:{};
+  if(['transfer','exit_member','delete_group','delete_member'].includes(action)) return memberAction(action,id,row);
   if(action==='group') {
     const g=state.groups.find(x=>x.id===id)||{};
     const officers=setup.officers.filter(o=>!g.branch||o.branch===g.branch).map(o=>[o.id,o.name]);
     show(action,id,id?'Edit group':'New group',(id?`<p class="quote">M-Pesa account code <strong>${esc(g.code)}</strong></p>`:'<p class="muted">An M-Pesa account code is created when you save.</p>')+
-      pair(opt('number','Group number',g.number??state.groups.length+1,'number','min="1" step="1"'),must('name','Group name',g.name))+
+      pair(opt('number','Group number',g.number??'','number','min="1" step="1"'),must('name','Group name',g.name))+
       (id?'':branchField())+
       pair(choose('weekday','Meeting day',days.map((d,i)=>[i+1,d]),g.weekday),opt('meeting_time','Meeting time',(g.meeting_time||'14:00').slice(0,5),'time'))+
       opt('location','Meeting location',g.location)+
@@ -705,7 +855,7 @@ async function openForm(action,id) {
       pair(opt('address','Address, village or estate',c.address),opt('town','Nearest town',c.town))+
       pair(opt('occupation','Occupation',c.occupation),opt('employer','Employer (optional)',c.employer))+
       cash('income','Income estimate (KSh)',c.income)+
-      heading('Group')+pair(!id||admin()?choose('team','Group',groupOptions(),c.team):'',opt('reference','Member reference',c.reference,'text','placeholder="Created if left blank"'))+
+      heading('Group')+pair(!id||admin()?choose('team','Group',groupOptions(),c.team):'',opt('reference','Member number',c.reference,'text','placeholder="Created if left blank"'))+
       pair(opt('registered_on','Date of registration',c.registered_on||(id?'':state.today),'date','max="'+state.today+'"'),id?choose('active','Status',[['true','Active'],['false','Inactive']],String(c.active)):'')+
       '<div id="guarantorFields">'+heading('Guarantors')+'<div id="rows"></div><button type="button" class="secondary" id="add">Add second guarantor</button></div>'+
       (id?'':heading('Registration')+(admin()?tick('existing','Existing member with an old loan (registration already paid)'):'')+
@@ -810,13 +960,13 @@ async function openForm(action,id) {
     const r=setup.rules, rate=(name,label,value,max=100)=>must(name,label,value,'number','min="0" max="'+max+'" step="0.001"');
     show(action,'','Settings',must('business_name','Business name',state.business)+pair(opt('contact','Contact phone',r.contact,'tel'),opt('paybill','M-Pesa Paybill number',r.paybill))+
       heading('Lending rules')+'<p class="muted">Changes apply to new applications only.</p>'+
-      pair(rate('interest_rate','Monthly interest (%)',r.interest_rate),rate('deposit_rate','Deposit (%)',r.deposit_rate,99))+
+      pair(rate('interest_rate','Monthly interest (%)',r.interest_rate),rate('deposit_rate','Savings requirement (%)',r.deposit_rate,99))+
       pair(rate('fee_rate','Processing fee (%)',r.fee_rate),must('registration_fee','Registration fee (KSh)',r.registration_fee,'number','min="0" step="0.01"'))+
       pair(must('min_saving','Minimum meeting saving (KSh)',r.min_saving,'number','min="0" step="0.01"'),must('max_loans','Active loans per member',r.max_loans,'number','min="1" max="20" step="1"'))+
       must('max_weeks','Maximum loan term (weeks)',r.max_weeks,'number','min="1" max="156" step="1"'));
   } else if(action==='employee') {
     const e=state.employees.find(x=>x.id===id);
-    const allowed=flag=>e.permissions[flag]??(['record_savings','record_repayments'].includes(flag)||flag==='submit_orders'&&e.role==='assistant');
+    const allowed=flag=>e.permissions[flag]??(['record_savings','record_repayments'].includes(flag)||flag==='submit_orders'&&['assistant','officer'].includes(e.role));
     show(action,id,'Edit employee',must('name','Full name',e.name)+opt('phone','Phone',e.phone,'tel')+(e.role==='admin'?'':
       pair(choose('role','Role',[['officer','Loan officer'],['assistant','Office assistant']],e.role),branchField(e.branch))+
       choose('active','Status',[['true','Active'],['false','Access stopped']],String(e.active))+heading('Permissions')+
@@ -830,7 +980,7 @@ async function openForm(action,id) {
     show(action,'','Record payment and savings',`<p class="quote">Savings ${money(profile.savings)} · Excess credit ${money(profile.excess)}</p>`+
       (loans.length&&can('record_repayments')?choose('loan','Loan',loans.map(l=>[l.id,l.item+' · '+money(l.balance)+' balance · '+money(l.due)+' due']),loans[0].id,'')+cash('payment','Loan repayment (KSh)'):'')+
       (can('record_savings')?cash('saving','Savings (KSh)')+choose('source','Savings source',[['meeting','Group meeting · minimum '+money(setup.rules.min_saving)],['shop','Shop deposit']],'meeting'):'')+
-      dateField()+opt('note','Note (optional)')+'<div id="quote" class="quote"></div>',admin()?'Post to account':'Submit for approval');
+      dateField()+opt('note','Note (optional)')+'<div id="quote" class="quote"></div>',admin()?'Post to account':state.staff.role==='officer'?'Save payment and savings':'Submit for approval');
     form.oninput=e=>{
       if(e?.target.name!=='duplicate_reason') {
         $('entryMatches')?.remove();
@@ -840,7 +990,7 @@ async function openForm(action,id) {
       const l=loans.find(x=>x.id===form.elements.loan?.value);
       const now=l?Math.min(n('payment'),l.due):0;
       $('quote').innerHTML='Total received '+money(n('payment')+n('saving'))+(l&&n('payment')?'<br>'+money(now)+' clears the amount due'+(n('payment')>now?' · '+money(n('payment')-now)+' kept as credit for coming instalments':''):'')+
-        (n('saving')?'<br>Savings after entry '+money(profile.savings+n('saving')):'');
+        (n('saving')?admin()?'<br>Savings after entry '+money(profile.savings+n('saving')):'<br>Savings awaiting approval '+money(n('saving')):'');
     };
   } else if(action==='charge') {
     show(action,'','Other charge',must('note','Description')+pair(amount('amount','Amount received (KSh)'),dateField()),admin()?'Post to account':'Submit for approval');
@@ -887,12 +1037,13 @@ async function orderForm(action,id) {
   if(stock&&!items.length) return status('Add items to the inventory first.',true);
   const team=person?.team;
   let branch=pending?items.find(i=>i.id===d.items?.[0].item)?.branch:state.groups.find(g=>g.id===team)?.branch;
-  const heads=pending?`<p class="quote">${esc(pending.name)} · ${esc(pending.reference)}</p>`:person?`<p class="quote">${esc(person.name)} · ${money(profile.savings)} savings</p>`:
-    choose('team','Group',groupOptions())+choose('client','Member',[]);
-  show(action,id||'',pending?'Edit order':stock?'New member order':'Loan for an item not in stock',heads+
-    (stock?heading('Items')+'<div id="rows"></div><button type="button" class="secondary" id="add">Add another item</button>':pair(must('item','Item',d.item),must('price','Item price (KSh)',d.price,'number','min="0.01" step="0.01"')))+
-    heading('Loan terms')+pair(opt('weeks','Number of weeks',d.weeks,'number','min="1" step="1" max="'+setup.rules.max_weeks+'"'),must('weekly','Weekly payment (KSh)',d.weekly,'number','min="0.01" step="0.01"'))+
-    '<div id="quote" class="quote"></div>'+dateField(d.date,'Order date')+area('note','Notes',d.note),pending?'Save changes':'Submit for approval');
+  const heads=pending||person?'':
+    choose('team','Group',groupOptions())+choose('client','Applicant',[]);
+  show(action,id||'',pending?'Edit loan application':'Sold Items Loan Form',heads+
+    '<div id="applicant"></div>'+dateField(d.date,'Application date')+(stock?heading('Items')+'<div id="rows"></div><button type="button" class="secondary" id="add">Add another item</button>':pair(must('item','Item',d.item),must('price','Principal amount (KSh)',d.price,'number','min="0.01" step="0.01"')))+
+    pair(must('purpose','Loan purpose',d.purpose),opt('landmark','Nearest landmark',d.landmark))+
+    heading('Loan terms')+loanTerm(d.weeks)+
+    '<div id="quote" class="quote"></div>'+opt('signature','Applicant sign (name or initials)',d.signature)+area('note','Notes',d.note),pending?'Save changes':'Submit for approval');
   const host=$('rows');
   const choices=()=>[['','Select']].concat(items.filter(i=>i.branch===branch&&(i.stock>0||d.items?.some(x=>x.item===i.id))).map(i=>[i.id,i.name+' · '+money(i.price)+' · '+i.stock+' in stock']));
   let add;
@@ -903,16 +1054,34 @@ async function orderForm(action,id) {
   }
   const price=()=>stock?rowValues(host).reduce((sum,x)=>sum+Number(items.find(i=>i.id===x.item)?.price||0)*Number(x.quantity||0),0):Number(form.elements.price.value);
   form.oninput=event=>preview(form,event,price());
+  const applicant=(c,g)=>{
+    const branch=state.branches.find(b=>b.id===g?.branch);
+    const officer=setup.officers.find(o=>o.id===g?.officer);
+    $('applicant').innerHTML=g?'<p class="quote">'+details(branch?.name,g.name,officer?.name||state.staff.name)+
+      '<br>'+details(g.location,days[g.weekday-1],g.meeting_time?.slice(0,5))+
+      (c?'<br>'+details(c.name,c.phone,c.reference,c.savings!=null?money(c.savings)+' saved':''):'')+'</p>':'';
+    if(c?.savings!=null) form.dataset.savings=c.savings;
+    else delete form.dataset.savings;
+    form.oninput();
+  };
+  if(person) applicant({...person,savings:profile.savings},state.groups.find(g=>g.id===person.team));
+  if(pending) applicant(pending,state.groups.find(g=>g.name===pending.team));
   if(form.elements.team) form.elements.team.onchange=async e=>{
     try {
       branch=state.groups.find(g=>g.id===e.target.value)?.branch;
       if(stock) fill([{}]);
-      const members=e.target.value?await desk('sheet',e.target.value):[];
-      form.elements.client.innerHTML='<option value="">Select</option>'+members.map(m=>`<option value="${m.id}">${esc(m.name+' · '+m.reference+' · '+money(m.savings)+' saved')}</option>`).join('');
+      const chosen=e.target.value;
+      const group=state.groups.find(g=>g.id===chosen);
+      form.elements.client.innerHTML='<option value="">Select</option>';
+      applicant(null,group);
+      const members=chosen?await desk('sheet',chosen):[];
+      if(!dialog.open||form.elements.team?.value!==chosen) return;
+      form.elements.client.onchange=()=>applicant(members.find(m=>m.id===form.elements.client.value),group);
+      form.elements.client.innerHTML='<option value="">Select</option>'+members.map(m=>`<option value="${m.id}">${esc(m.name+' · '+m.reference+' · '+m.phone+' · '+money(m.savings)+' saved')}</option>`).join('');
     } catch(error) {$('error').textContent=error.message}
   };
   if(pending) form.oninput();
-  collect=data=>{if(stock) data.items=rowValues(host); if(person) data.client=person.id};
+  collect=data=>{data.weeks=Number(data.months)*4; if(stock) data.items=rowValues(host); if(person) data.client=person.id};
 }
 
 function inviteLogin(ticket) {
@@ -1067,6 +1236,10 @@ async function refresh(selected=null) {
     screen.innerHTML='<h1>Database update needed</h1><div class="panel"><p>Run '+(setup?'009_matching_tabs.sql':'007_matching_forms.sql')+' in the Planet Victory SQL Editor, then refresh.</p></div>';
     return;
   }
+  if(!setup.meeting_accounts) {
+    screen.innerHTML='<h1>Database update needed</h1><p>Install 014_meeting_accounts.sql in Planet Victoria, then refresh.</p>';
+    return;
+  }
   await openSection();
 }
 function showProfile() {
@@ -1077,15 +1250,15 @@ function showProfile() {
   const tabs={
     overview:()=>panel('Member details',line('Personal',details(c.gender,c.date_of_birth&&'Born '+dateLabel(c.date_of_birth),c.email,c.address,c.town)||'—','')+line('Work',details(c.occupation,c.employer,c.income&&money(c.income)+' income')||'—','')+
       line('Registered',c.registered_on?dateLabel(c.registered_on):'—','')+extra.guarantors.map(g=>line('Guarantor · '+esc(g.name),details('ID '+g.national_id,g.phone,g.location,g.relationship),'')).join('')),
-    payments:()=>panel('Recorded payments',extra.receipts.map(r=>line(kinds[r.kind]+' · '+money(r.details.amount),dateLabel(r.details.meeting||r.details.date||r.created_at)+' · '+esc(r.status)+' · By '+esc(r.submitted)+(r.details.note?' · '+esc(r.details.note):''),
+    payments:()=>panel('Recorded payments',extra.receipts.map(r=>line(kinds[r.kind]+' · '+money(r.details.amount),dateLabel(r.details.meeting||r.details.date||r.created_at)+' · '+esc(r.status)+' · By '+esc(r.submitted)+small(details(r.details.ref,r.details.treasurer,r.details.officer_signed==='true'&&r.details.officer))+(r.details.note?' · '+esc(r.details.note):''),
       admin()&&r.status==='approved'&&r.reversible?btn('reverse','Reverse',r.id):'')).join('')),
     transactions:()=>panel('Latest transactions',profile.entries.map(entry=>line(esc(entry.note),esc(entry.account)+' · '+dateLabel(entry.paid_on),`<span class="value">${entry.amount<0?'−':'+'}${money(Math.abs(entry.amount))}</span>`)).join('')),
-    loans:()=>profile.loans.map(l=>panel(esc(l.item)+(l.legacy_ref?' · '+esc(l.legacy_ref):''),`<div class="facts">${[[l.legacy_ref?'Type':'Loan value',l.legacy_ref?'Old loan':money(l.price)],[l.legacy_ref?'Balance brought forward':'Balance at issue',money(l.opening)],['Weekly payment',money(l.weekly)],['Issued',dateLabel(l.issued)],[l.legacy_ref?'First payment after import':'First due',dateLabel(l.first_due)],[l.legacy_ref?'Paid since import':'Paid',money(l.opening-l.balance)],['Balance',money(l.balance)],['Due now',l.due?'<span class="warning">'+money(l.due)+'</span>':'Up to date']].map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>
+    loans:()=>profile.loans.map(l=>panel(esc(l.item)+' · '+esc(l.legacy_ref||'L-'+l.id.replaceAll('-','').slice(0,12).toUpperCase()),`<div class="facts">${[[l.legacy_ref?'Type':'Loan value',l.legacy_ref?'Old loan':money(l.price)],[l.legacy_ref?'Balance brought forward':'Total outstanding at issue',money(l.opening)],...(extra.applications?.[l.id]?[['Purpose',esc(extra.applications[l.id].purpose||'—')],['Interest',money(l.interest)+' · '+extra.applications[l.id].monthly_rate+'% monthly'],['Processing fee',money(extra.applications[l.id].fee)],['Term',extra.applications[l.id].weeks+' weeks']]:[]),['Excess credit',money(extra.credits?.[l.id]||0)],['Weekly payment',money(l.weekly)],['Issued',dateLabel(l.issued)],[l.legacy_ref?'First payment after import':'First due',dateLabel(l.first_due)],[l.legacy_ref?'Paid since import':'Total paid',money(l.opening-l.balance)],['Remaining balance',money(l.balance)],['Due now',l.due?'<span class="warning">'+money(l.due)+'</span>':'Up to date']].map(([k,v])=>`<div><small>${k}</small><strong>${v}</strong></div>`).join('')}</div>
       <div class="bar"><i style="width:${Math.min(100,Math.round((l.opening-l.balance)/l.opening*100))}%"></i></div><div class="actions">${btn('schedule','View schedule',l.id)}</div>`)).join('')||panel('Loans','')
   };
   screen.innerHTML=`${btn('page','← '+labels[page],page,'plain')}
     <div class="row"><div><h1>${esc(c.name)}</h1><small>${esc(c.reference)} · ${esc(group?.name)} · ${esc(c.phone)}${c.national_id?' · ID '+esc(c.national_id):''}</small></div>
-    <div class="actions">${state.staff.role!=='assistant'?btn('client','Edit',c.id):''}${can('record_savings')||can('record_repayments')&&active.length?btn('entry','Record payment and savings','','primary'):''}${c.active!==false?oldLoanButton():''}${btn('charge','Charge')}${can('submit_orders')?btn('order','New order')+btn('loan','Loan for other item'):''}</div></div>
+    <div class="actions">${state.staff.role!=='assistant'?btn('client','Edit',c.id):''}${admin()?btn('delete_member','Delete member',c.id):''}${admin()&&c.active?btn('transfer','Transfer funds')+btn('exit_member','Exit member'):''}${can('record_savings')||can('record_repayments')&&active.length?btn('entry','Record payment and savings','','primary'):''}${c.active!==false?oldLoanButton():''}${btn('charge','Charge')}${can('submit_orders')?btn('order','From inventory')+btn('loan','Apply for loan'):''}</div></div>
     ${cards([['Loan balance',money(total)],['Available savings',money(profile.savings)],['Excess credit',money(profile.excess)],['Charges paid',money(profile.charges)]])}
     ${c.active===false?'<p class="warning">This member is inactive.</p>':''}
     <div class="tabs" role="tablist">${[['overview','Overview'],['payments','Savings & repayments ('+extra.receipts.length+')'],['loans','Loans ('+profile.loans.length+')'],['transactions','All transactions']].map(([id,name])=>`<button type="button" role="tab" aria-selected="${profileTab===id}" data-do="profile_tab" data-id="${id}">${name}</button>`).join('')}</div>
@@ -1094,25 +1267,32 @@ function showProfile() {
 function showError(e){ status(e.message,true); }
 function preview(container=form,event,itemPrice) {
   const r=setup.rules, input=name=>container.querySelector('[name='+name+']');
-  const price=itemPrice??Number(input('price').value), rate=r.interest_rate/400;
-  if(event?.target.name==='weeks'||(event?.target.name!=='weekly'&&event&&input('weeks').value&&input('weeks').dataset.lead)) {
-    // Smallest weekly payment that finishes within the chosen weeks.
-    const weeks=Number(input('weeks').value);
-    input('weeks').dataset.lead='1';
-    if(price>0&&weeks>0) {
-      const parts=rate?(Math.sqrt(1+4*rate*weeks)-1)/(2*rate):weeks;
-      input('weekly').value=Math.ceil(price/parts-1e-9);
-    }
+  const price=itemPrice??Number(input('price').value);
+  const months=Number(input('months').value), weeks=months*4;
+  const weekly=input('weekly');
+  weekly.value='';
+  if(!(price>0&&months>0)) {
+    $('quote').textContent=price>0?'Enter the loan term in months.':'';
+    return;
   }
-  const weekly=Number(input('weekly').value);
-  if(!(price>0&&weekly>0)) return $('quote').textContent=price>0?'Item price '+money(price):'';
+  if(!Number.isInteger(weeks)||weeks>r.max_weeks) {
+    $('quote').textContent='Choose a term of up to '+r.max_weeks+' weeks in whole weeks.';
+    return;
+  }
   const round=n=>Math.round((n+Number.EPSILON)*100)/100;
-  const deposit=round(price*r.deposit_rate/100), fee=round(price*r.fee_rate/100), interest=round(price*rate*(price/weekly));
-  const required=deposit+fee, weeks=Math.ceil((price+interest)/weekly);
-  if(event?.target.name==='weekly') {input('weeks').value=weeks;delete input('weeks').dataset.lead}
-  $('quote').innerHTML=`Item price ${money(price)} · ${weeks} weeks<br>Deposit ${money(deposit)} · Fee ${money(fee)}<br>Interest ${money(interest)} · Balance ${money(price+interest-deposit)}<br>Required savings ${money(required)}`+
-    (weeks>r.max_weeks?'<br>Increase the weekly payment to fit the '+r.max_weeks+'-week maximum.':'')+
-    (container===form&&profile&&profile.savings<required?`<br>Shortfall ${money(required-profile.savings)}. Approval will wait for sufficient savings.`:'');
+  const deposit=round(price*r.deposit_rate/100), fee=round(price*r.fee_rate/100);
+  const interest=round(price*r.interest_rate*months/100);
+  const total=round(price+interest+fee);
+  weekly.value=Math.ceil(total*100/weeks-1e-8)/100;
+  const last=round(total-Number(weekly.value)*(weeks-1));
+  $('quote').innerHTML=`Principal ${money(price)} · ${weeks} weeks<br>
+    Interest ${r.interest_rate}% × ${months} months = ${money(interest)}<br>
+    Processing fee ${r.fee_rate}% = ${money(fee)} · Total charges ${money(interest+fee)}<br>
+    <strong>Total outstanding ${money(total)}</strong><br>
+    Weekly payment ${money(weekly.value)}${last!==Number(weekly.value)?' · Final payment '+money(last):''}<br>
+    Total paid ${money(0)} · Remaining balance ${money(total)}<br>
+    Required savings ${money(deposit)} · Savings stay intact`+
+    (container===form&&Number(container.dataset.savings)<deposit?'<br>Shortfall '+money(deposit-Number(container.dataset.savings))+'. Approval will wait for sufficient savings.':'');
 }
 // Old loans use the opening-balance import, never the new-loan quote or issue flow.
 function oldLoanButton() {return btn('old_loan','Enter old loan')}
@@ -1262,7 +1442,9 @@ async function edit(action,id) {
   };
   const order=action==='approve'&&sectionData?.find(r=>r.id===id&&r.kind==='loan');
   if(order) {
-    fields.approve='<p class="quote">'+details(order.name,order.details.item)+' · '+money(order.details.opening)+' loan balance</p>'+
+    const d=order.details;
+    if(!d.term_based) throw Error('Edit and save this earlier loan application to review the new terms first.');
+    fields.approve='<p class="quote">'+details(order.name,d.item,d.purpose)+'<br>Principal '+money(d.price)+' · Interest '+money(d.interest)+' · Processing fee '+money(d.fee)+'<br>Total outstanding '+money(d.opening)+' · Weekly '+money(d.weekly)+'</p>'+
       (admin()&&setup.loan_dates?must('issued','Loan issue date',state.today,'date','max="'+state.today+'"')+
         '<p class="muted">Use the date the item was handed over. Weekly payments start at the next group meeting. Past instalments may already be due.</p>':
         '<p>The loan starts today. The first payment falls on the next group meeting day.</p>');
@@ -1316,7 +1498,7 @@ form.onsubmit=async event=>{
   }
   const data=Object.fromEntries(new FormData(form));
   if(id) data.id=id;
-  if(['entry','charge'].includes(action)) data.client=profile.client.id;
+  if(['entry','charge','transfer','exit_member','delete_member'].includes(action)) data.client=profile.client.id;
   collect?.(data);
   if(['client','group','item'].includes(action)) data.name=cleanName(data.name);
   if(action==='loan') data.item=cleanName(data.item);
@@ -1357,7 +1539,7 @@ form.onsubmit=async event=>{
       data.rows=batch;
     }
     if(officeActions.includes(action)) await rpc('pv_work',{operation:action,data,token});
-    else if(action==='import'||['client','group','order','loan','entry','charge','approve','reject','allocate'].includes(action)) {
+    else if(action==='import'||['transfer','exit_member','delete_group','delete_member','client','group','order','loan','entry','charge','approve','reject','allocate'].includes(action)) {
       const method=action==='import'?'pv_action':'pv_save';
       const args=action==='import'?{action,payload:data,token}:{operation:operationNames[action]||action,data,token};
       const label=$('title').textContent+' · '+(data.name||data.item||profile?.client.name||dateLabel(state.today));
@@ -1369,8 +1551,11 @@ form.onsubmit=async event=>{
     dialog.close();
     const waits=!id&&(['order','loan'].includes(action)||!admin()&&['entry','charge'].includes(action));
     status(waits?(admin()?'Order saved. Open Approvals to issue the loan.':'Submitted for approval.'):['entry','charge','allocate'].includes(action)?'Posted to the member account.':'Saved successfully.');
+    if(action==='entry'&&state.staff.role==='officer'&&Number(data.payment)>0) {
+      status(Number(data.saving)>0?'Repayment posted. Savings awaiting approval.':'Repayment posted.');
+    }
     await refresh();
-    if(selected) await refresh(selected);
+    if(selected&&action!=='delete_member') await refresh(selected);
     if(result?.failed) report(result);
     if(again) await openForm('item','');
   } catch(e) {
@@ -1435,6 +1620,7 @@ document.addEventListener('click',async event=>{
       filter().page=Number(id);
       await loadTable();
     } else if(action==='export') await exportSheet();
+    else if(action==='deposit_import') importDeposits();
     else if(action==='download') await (page==='accounting'?toExcel('Accounting',sectionData):exportTable(page,filter()));
     else if(action==='report_export') await exportTable(id,reportFilter(id));
     else if(action==='report_preview') await previewReport(id);
@@ -1457,6 +1643,43 @@ document.addEventListener('click',async event=>{
     else await edit(action,id);
   } catch(e) {showError(e)}
 });
+// Refresh only the current account or an idle collection form. Never overwrite an unfinished sheet.
+let checkingBalances=false;
+async function syncBalances() {
+  if(checkingBalances||dialog.open||busy||document.hidden||!navigator.onLine||!state||!setup?.meeting_accounts) return;
+  const member=profile?.client.id;
+  const meeting=$('meeting');
+  if(!member&&(!meeting||!sheetGroup||meeting.querySelector('input:focus')||
+    Array.from(meeting.querySelectorAll('[data-client],[data-ref],[data-treasurer],[data-signed]')).some(i=>i.type==='checkbox'?i.checked:i.value))) return;
+  const current=version;
+  checkingBalances=true;
+  try {
+    if(member) {
+      const result=await rpc('pv_view',{selected:member,search:'',page_no:0});
+      if(current!==version||busy||dialog.open||profile?.client.id!==member) return;
+      if(JSON.stringify(result.entries)===JSON.stringify(profile.entries)&&result.savings===profile.savings&&
+        result.excess===profile.excess&&JSON.stringify(result.loans)===JSON.stringify(profile.loans)) return;
+      const extra=await desk('member',member);
+      if(current!==version||busy||dialog.open||profile?.client.id!==member) return;
+      profile={...result,extra};
+      showProfile();
+    } else {
+      const data=await desk('sheet',sheetGroup);
+      if(current!==version||busy||dialog.open||!meeting.isConnected||meeting.matches(':focus-within')||
+        Array.from(meeting.querySelectorAll('[data-client],[data-ref],[data-treasurer],[data-signed]')).some(i=>i.type==='checkbox'?i.checked:i.value)) return;
+      if(JSON.stringify(data)!==JSON.stringify(sectionData)) {
+        const day=meeting.elements.meeting.value;
+        sectionData=data;
+        collection(data);
+        $('meeting').elements.meeting.value=day;
+        $('meeting').oninput();
+      }
+    }
+  } catch(error) {
+    if(current===version&&error.rejected) showError(error);
+  } finally {checkingBalances=false}
+}
+setInterval(syncBalances,15000);
 const invitation=location.hash.match(/^#invite=([a-f0-9-]{36})$/i);
 const callback=new URLSearchParams(location.hash.slice(1));
 const recovery=callback.get('type')==='recovery';

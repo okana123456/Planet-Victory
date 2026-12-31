@@ -6,6 +6,7 @@ const {db,act,approve,client,desk,work,save,list,run,board}=await database(false
 await db.exec(readFileSync('supabase/migrations/011_loan_dates.sql','utf8'));
 await db.exec(readFileSync('supabase/migrations/012_name_matching.sql','utf8'));
 await db.exec(readFileSync('supabase/migrations/013_duplicate_protection.sql','utf8'));
+await db.exec(readFileSync('supabase/migrations/014_meeting_accounts.sql','utf8'));
 await act('saving',{client,amount:4500,source:'shop'});
 await approve();
 await act('loan',{client,item:'Refrigerator',price:10000,weekly:1000});
