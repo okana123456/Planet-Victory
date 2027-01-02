@@ -161,13 +161,15 @@ async function reviewImports(rows) {
   });
 }
 
+const marketingActions=['agent','marketing_rates','promotion','credit_agent','mark_paid','correct_activity'];
+const staffActions=['delete_staff','edit_invite','delete_invite'];
 const operations = [
   ['Dashboard','dashboard'],['Approvals','approvals'],['Groups','groups'],['Members','members'],['Deposits','sheet'],
   ['Savings','savings'],['Repayments','repayments'],['Active Loans','loans'],['Due & Arrears','arrears'],
   ['Loan Calculator','calculator'],['Inventory','inventory',['submit_orders','manage_inventory','manage_suppliers']],['Suppliers','suppliers','manage_suppliers'],
   ['Purchases','purchase','manage_suppliers'],['Loans','orders','submit_orders'],['Remittances','remittance'],['M-Pesa Payments','mpesa'],
   ['Expenses','expense','view_reports'],['Accounting','accounting','admin'],['Reports','reports','view_reports'],
-  ['Excess & Charges','excess']
+  ['Excess & Charges','excess'],['Marketers / Agents','marketing','record_marketing']
 ];
 const administrationPages = [['Staff & Permissions','staff'],['Settings','settings'],['Audit Log','audit']];
 const labels = Object.fromEntries([...operations,...administrationPages].map(([name,id])=>[id,name]));
@@ -175,10 +177,10 @@ let sectionData, sheetGroup='', waiting=0, profileTab='overview';
 const desk=(section,team_id=null,page_no=0,term='')=>rpc('pv_desk',{section,team_id,page_no,term});
 const officeActions=['match','invite'];
 const accountActions=['branch','staff','import'];
-const forms=['transfer','exit_member','delete_group','delete_member','group','client','item','vendor','purchase','expense','remittance','mpesa','settings','order','loan','entry','charge','reverse','allocate','employee'];
+const forms=[...marketingActions,...staffActions,'transfer','exit_member','delete_group','delete_member','group','client','item','vendor','purchase','expense','remittance','mpesa','settings','order','loan','entry','charge','reverse','allocate','employee'];
 const tableActions=['approve_many','confirm','decline','import_items','restock','delete_item','delete_vendor','delete_expense'];
 const operationNames={client:'member',loan:'order',employee:'staff'};
-const permissions={record_savings:'Record savings',record_repayments:'Record loan repayments',submit_orders:'Submit loan applications',view_reports:'View expenses and reports',manage_inventory:'Manage inventory',manage_suppliers:'Manage suppliers and purchases'};
+const permissions={record_marketing:'Record marketing activity and referrals',record_savings:'Record savings',record_repayments:'Record loan repayments',submit_orders:'Submit loan applications',view_reports:'View expenses and reports',manage_inventory:'Manage inventory',manage_suppliers:'Manage suppliers and purchases'};
 const genders=['Male','Female','Other'], relations=['Spouse','Sibling','Parent','Friend','Colleague','Other'];
 const itemCategories=['Kitchen','Bedding','Electronics','Furniture','Other'];
 const expenseCategories=['Transport','Office Supplies','Utilities','Salary','Airtime/Data','Other'];
@@ -197,7 +199,7 @@ function renderNavigation() {
   $('identity').innerHTML=`<div><strong>${esc(state.business)}</strong><small>${esc(state.staff.name)} · ${roles[state.staff.role]}${demo?' · Sample data':''}</small></div>`+
     btn('reload','Refresh','','plain')+(demo?'':btn('logout','Sign out','','plain'));
 }
-const icons={dashboard:'▦',groups:'♧',members:'◎',sheet:'▤',savings:'◫',repayments:'↗',loans:'▣',arrears:'◷',calculator:'⊞',inventory:'◇',suppliers:'◈',purchase:'↓',orders:'☷',remittance:'⇄',mpesa:'▱',expense:'↙',accounting:'≡',reports:'▥',excess:'±',approvals:'✓',staff:'⚿',settings:'⚙',audit:'◴'};
+const icons={marketing:'★',dashboard:'▦',groups:'♧',members:'◎',sheet:'▤',savings:'◫',repayments:'↗',loans:'▣',arrears:'◷',calculator:'⊞',inventory:'◇',suppliers:'◈',purchase:'↓',orders:'☷',remittance:'⇄',mpesa:'▱',expense:'↙',accounting:'≡',reports:'▥',excess:'±',approvals:'✓',staff:'⚿',settings:'⚙',audit:'◴'};
 // ---- Tables: every tab shares one layout with filters, totals and Excel export. ----
 const list=(section,f={})=>rpc('pv_list',{section,f});
 const badge=(text,kind='grey')=>`<span class="badge ${kind}">${esc(text)}</span>`;
@@ -226,9 +228,10 @@ const margin=r=>r.cost==null||!r.price?'—':Math.round((r.price-r.cost)/r.price
 const officerCol=col('Officer',r=>r.officer?esc(r.officer):'<span class="warning">Not assigned</span>');
 const lineSales=r=>(r.lines||[]).reduce((sum,l)=>sum+l.quantity*l.price,0);
 const buckets={arrears:['In arrears','red'],today:['Due today','amber'],week:['Due soon','green'],track:['On track','green'],completed:['Paid','grey']};
-const loanColumns=()=>[col('Member',who),col('Group',r=>esc(r.team)),...(state.staff.role==='officer'?[]:[officerCol]),col('Item',r=>esc(r.item)+small(details(r.loan_number,r.terms?.purpose)))];
+const loanColumns=()=>[col('Member',who),col('Group',r=>esc(r.team)),...(state.staff.role==='officer'?[]:[officerCol]),col('Item',r=>esc(r.item)+small(details(r.loan_number,r.terms?.purpose,r.marketer)))];
 const waitingKinds={saving:'Savings',payment:'Loan repayment',loan:'Loan order',charge:'Other charge',remittance:'Remittance'};
 const canDecide=()=>admin();
+const creditButton=r=>admin()&&setup.agents?.length&&!r.marketer&&!r.legacy_ref?btn('credit_agent','Credit marketer',r.id):'';
 const tables={
   approvals:{title:'Approvals',about:()=>admin()?'Everything waiting for your decision, in one place.':'Entries waiting for approval.',period:'',who:'recorder',group:true,size:50,empty:'Nothing is waiting for approval.',
     tabs:[['all','All'],['saving','Savings'],['payment','Repayments'],['loan','Loan orders'],['charge','Charges'],['remittance','Remittances']],
@@ -249,17 +252,17 @@ const tables={
   groups:{title:'Groups',about:()=>state.staff.role==='officer'?'Groups assigned to you.':'All groups, by meeting day.',period:null,officer:true,
     tabs:[['active','Active'],['inactive','Inactive'],['all','All']],summary:d=>d.total+' groups · '+money(d.amount)+' savings',
     buttons:()=>state.staff.role!=='officer'?btn('group','New group','','primary'):'',
-    columns:()=>[col('Group no',r=>r.number??r.code),col('Name',r=>'<strong>'+esc(r.name)+'</strong>'+small(details(r.location))),...branchCol(),col('M-Pesa code',r=>'<code>'+esc(r.code)+'</code>'),col('Meeting day',r=>days[r.weekday-1]+small(r.meeting_time?esc(r.meeting_time.slice(0,5)):'')),
+    columns:()=>[col('Group no',r=>r.number??r.code),col('Name',r=>'<strong>'+esc(r.name)+'</strong>'+small(details(r.location,r.marketer))),...branchCol(),col('M-Pesa code',r=>'<code>'+esc(r.code)+'</code>'),col('Meeting day',r=>days[r.weekday-1]+small(r.meeting_time?esc(r.meeting_time.slice(0,5)):'')),
       ...['chairman','secretary','treasurer'].map(k=>col(k[0].toUpperCase()+k.slice(1),r=>esc(r[k+'_name']||'—')+small(esc(r[k+'_phone']||'')))),
       col('Officer',r=>r.officer_name?esc(r.officer_name):'<span class="warning">Not assigned</span>'),col('Members',r=>r.members,'num'),cash$('Savings','savings'),
-      col('',r=>acts(btn('group_members','Members',r.id),btn('collect','Collect',r.id),state.staff.role!=='officer'?btn('group','Edit',r.id):'',admin()?btn('delete_group','Delete group',r.id):''))],
+      col('',r=>acts(btn('group_members','Members',r.id),btn('collect','Collect',r.id),state.staff.role!=='officer'?btn('group','Edit',r.id):'',admin()?btn('delete_group','Delete group',r.id):'',creditButton(r)))],
     sheet:r=>({Number:r.number,Group:r.name,Code:r.code,Day:days[r.weekday-1],Chairman:r.chairman_name,'Chairman phone':r.chairman_phone,Secretary:r.secretary_name,Treasurer:r.treasurer_name,Officer:r.officer_name,Members:r.members,Savings:r.savings})},
   members:{title:'Members',about:()=>'Search by name, ID number, phone or reference.',period:null,group:true,officer:true,
     tabs:[['active','Active'],['inactive','Inactive'],['all','All']],summary:d=>d.total+' members · '+money(d.amount)+' savings · '+money(d.balance)+' loans',
     buttons:()=>oldLoanButton()+(state.staff.role!=='assistant'?btn('client','Register member','','primary'):''),
-    columns:()=>[col('Name',r=>esc(r.name)+small(esc(r.phone))),col('Member no',r=>esc(r.reference)),col('ID number',r=>esc(r.national_id||'—')),col('Group',r=>esc(r.team)),cash$('Savings','savings'),
+    columns:()=>[col('Name',r=>esc(r.name)+small(details(r.phone,r.marketer))),col('Member no',r=>esc(r.reference)),col('ID number',r=>esc(r.national_id||'—')),col('Group',r=>esc(r.team)),cash$('Savings','savings'),
       col('Eligibility',r=>badge(r.standing,{Eligible:'green','In arrears':'red'}[r.standing]||'grey')),col('Loan balance',r=>r.balance>0?'<strong>'+money(r.balance)+'</strong>'+small(esc(r.items)):'—','num'),
-      col('',r=>btn('profile','View account',r.id))],
+      col('',r=>acts(btn('profile','View account',r.id),creditButton(r)))],
     sheet:r=>({Name:r.name,Reference:r.reference,ID:r.national_id,Phone:r.phone,Group:r.team,Savings:r.savings,'Loan balance':r.balance,Due:r.due,Status:r.standing})},
   savings:{title:'Savings Ledger',group:true,who:'recorder',tabs:[['all','All'],['approved','Approved'],['pending','Waiting'],['reversed','Reversed'],['rejected','Rejected']],
     summary:d=>d.total+' entries · '+money(d.amount)+' approved'+(d.waiting?' · '+money(d.waiting)+' waiting':''),buttons:()=>btn('page','Deposits','sheet')+btn('page','Find member','members'),
@@ -272,7 +275,7 @@ const tables={
     columns:()=>[...loanColumns(),col('Principal',r=>r.price==null?'—':money(r.price),'num'),col('Processing fee',r=>r.terms?money(r.terms.fee):'—','num'),col('Interest',r=>r.interest==null?'—':money(r.interest),'num'),cash$('Weekly','weekly'),cash$('Total outstanding','opening'),
       col('Paid',r=>money(r.paid)+`<div class="bar"><i style="width:${Math.min(100,Math.round(r.paid/r.opening*100))}%"></i></div>`,'num'),cash$('Remaining balance','balance'),cash$('Excess credit','credit'),
       col('Due',r=>r.due>0?'<strong class="warning">'+money(r.due)+'</strong>':'—','num'),col('Issued',r=>dateLabel(r.issued)),
-      col('',r=>acts(btn('profile','View account',r.client),btn('schedule','Schedule',r.id),r.due>0?btn('letter','Demand letter',r.id):''))],
+      col('',r=>acts(btn('profile','View account',r.client),btn('schedule','Schedule',r.id),creditButton(r),r.due>0?btn('letter','Demand letter',r.id):''))],
     sheet:r=>({Member:r.name,Phone:r.phone,Group:r.team,Officer:r.officer,Item:r.item,'Loan no':r.loan_number,Purpose:r.terms?.purpose,Principal:r.price,'Processing fee':r.terms?.fee,Interest:r.interest,Weekly:r.weekly,'Total outstanding':r.opening,Paid:r.paid,Balance:r.balance,'Excess credit':r.credit,Due:r.due,Issued:r.issued,'Next due':r.balance>0?r.next_due:''})},
   arrears:{title:'Due & Arrears',about:()=>'Missed payments and coming collections.',period:'',periodLabel:'Loan issued',group:true,officer:true,
     tabs:[['arrears','In arrears'],['today','Due today'],['week','Due next 7 days'],['all','All active']],summary:d=>d.total+' loans · '+money(d.due)+' due · '+money(d.amount)+' balance',
@@ -437,6 +440,7 @@ async function openSection() {
   if(page==='calculator') return calculator();
   if(page==='reports') return reports();
   if(page==='staff') return administration();
+  if(page==='marketing') return marketingPage();
   const request=++version;
   if(page==='sheet') {
     if(!sheetGroup) return collection([]);
@@ -525,14 +529,143 @@ async function previewReport(key) {
   const data=await list(key,query$(reportFilter(key))), rows=data.rows.map(tables[key].sheet);
   view(tables[key].title,rows.length?`<p class="muted">${data.total} records. Showing the first ${rows.length}.</p><div class="table-wrap">${table(Object.keys(rows[0]).map(k=>col(esc(k),r=>esc(r[k]??''))),rows)}</div>`:'<p>No records yet.</p>');
 }
+const activityLabels={group:'Group recruited',member:'Member registered',promotion:'Product promoted',sale:'Loan issued'};
+const agentField=(label,selected='',required=false)=>{
+  const choices=setup.agents.map(a=>[a.id,a.name]);
+  if(selected&&!choices.some(([id])=>id===selected)) choices.push([selected,'Inactive marketer']);
+  return choose('agent',label,choices,selected,required?'required':'');
+};
+const referral=(label,selected='')=>setup.agents?.length||selected?agentField(label,selected):'';
+let marketingData, pendingInvites=[];
+async function marketingPage() {
+  if(!admin()) {
+    screen.innerHTML='<h1>Marketers / Agents</h1>'+panel('Active marketers',setup.agents.map(a=>line(esc(a.name),'','')).join(''))+
+      (setup.agents.length?btn('promotion','Record promotion','','primary'):'');
+    return;
+  }
+  const request=++version;
+  const f=filter();
+  const data=await list('marketing',{...query$(f),agent:f.agent});
+  if(request!==version) return;
+  marketingData=data;
+  const {agents,rows,rates}=data;
+  const total=key=>agents.reduce((n,a)=>n+Number(a[key]),0);
+  const active=agents.filter(a=>a.active).length;
+  const rateText=rates?[
+    'Group '+money(rates.group_fee),'Member '+money(rates.member_fee),'Promotion '+money(rates.promotion_fee),
+    'Issued loan '+(rates.sale_mode==='percent'?rates.sale_fee+'% of principal':money(rates.sale_fee))
+  ].join(' · '):'Set the company rates before calculating commission.';
+  const activity=table([
+    col('Date',r=>dateLabel(r.day)),col('Marketer',r=>esc(r.agent_name)),
+    col('Activity',r=>esc(activityLabels[r.kind])+small(esc(r.label))),
+    col('Commission',r=>r.earned==null?badge('Rate needed','amber'):money(r.earned)+small(r.mode==='percent'?r.rate+'% of '+money(r.value):r.mode==='adjusted'?'Adjusted':''),
+      'num'),
+    col('Payment',r=>r.paid_on?badge('Paid','green')+small(details(dateLabel(r.paid_on),r.payment_ref)):r.earned>0?badge('Unpaid','amber'):'—'),
+    col('',r=>r.paid_on?'':acts(btn('correct_activity','Edit',r.id),r.earned>0?btn('mark_paid','Mark paid',r.id):''))
+  ],rows,'No activity for this period.');
+  const pages=Math.ceil(data.total/25);
+  screen.innerHTML='<div class="row"><h1>Marketers / Agents</h1>'+
+    acts(btn('agent','Add marketer','','primary'),btn('marketing_rates','Commission rates'),active?btn('promotion','Record promotion'):'')+'</div>'+
+    '<p class="muted">'+esc(rateText)+'</p>'+periodBar(f)+
+    '<div class="chips">'+choices$('agentFilter','All marketers',marketingData.options.map(a=>[a.id,a.name]),f.agent)+'</div>'+
+    cards([['Sales value',money(total('value'))],['Commission earned',money(total('earned'))],
+      ['Paid',money(total('paid'))],['Unpaid',money(total('due'))]])+
+    (total('unrated')?'<p class="warning">'+total('unrated')+' activities need a rate. Use Edit to enter their commission.</p>':'')+
+    block('Performance',table([col('Marketer',a=>esc(a.name)+small(esc(a.phone))+(a.active?'':badge('Inactive','grey'))),
+      col('Groups',a=>a.groups,'num'),col('Members',a=>a.members,'num'),col('Promotions',a=>a.promotions,'num'),
+      col('Issued loans',a=>a.sales,'num'),cash$('Sales value','value'),cash$('Earned','earned'),cash$('Paid','paid'),cash$('Unpaid','due'),
+      col('',a=>btn('agent','Edit',a.id))
+    ],agents,'Add a marketer to begin tracking performance.'))+
+    block('Activity',activity,pages>1?acts(f.page?btn('pageto','Previous',f.page-1):'',(f.page+1)+' / '+pages,
+      f.page+1<pages?btn('pageto','Next',f.page+1):''):'');
+  $('agentFilter').onchange=e=>{f.agent=e.target.value;f.page=0;marketingPage().catch(showError)};
+  for(const key of ['from','to']) if($(key)) $(key).onchange=e=>{f[key]=e.target.value;f.page=0;marketingPage().catch(showError)};
+}
+function marketingForm(action,id) {
+  const data=marketingData;
+  const agent=id&&data?.agents.find(a=>a.id===id);
+  const activity=id&&data?.rows.find(r=>r.id===id);
+  if(action==='agent') {
+    show(action,id,id?'Edit marketer':'Add marketer',must('name','Full name',agent?.name)+must('phone','Phone',agent?.phone,'tel')+
+      (agent?choose('active','Status',[['true','Active'],['false','Inactive']],String(agent.active)):''));
+  } else if(action==='marketing_rates') {
+    const r=data.rates||{};
+    show(action,'','Company commission rates',
+      '<p>Enter zero for activities that earn no commission. Changes apply to new activity.</p>'+
+      pair(cash('group_fee','Per group (KSh)',r.group_fee??0),cash('member_fee','Per member (KSh)',r.member_fee??0))+
+      cash('promotion_fee','Per product promotion (KSh)',r.promotion_fee??0)+
+      pair(choose('sale_mode','Per issued loan',[['fixed','Fixed KSh'],['percent','% of principal']],r.sale_mode||'fixed'),
+        cash('sale_fee','Sales rate',r.sale_fee??0)));
+    form.onchange=()=>form.elements.sale_fee.max=form.elements.sale_mode.value==='percent'?'100':'';
+    form.onchange();
+  } else if(action==='promotion') {
+    show(action,'','Record promotion',agentField('Marketer',admin()?filter().agent:'',true)+dateField()+must('product','Product name')+
+      '<p class="muted">Record each product once per marketer per day. Credit an issued sale separately on the loan form.</p>');
+  } else if(action==='credit_agent') {
+    const kind=({members:'member',groups:'group',loans:'sale'})[page];
+    const row=sectionData.find(r=>r.id===id);
+    show(action,id,'Credit marketer','<p class="quote">'+details(row.name,row.item,row.reference)+'</p>'+agentField('Marketer','',true)+
+      '<p>Uses the current company rate. Each record can be credited once.</p>');
+    collect=d=>{d.kind=kind};
+  } else if(action==='mark_paid') {
+    show(action,id,'Mark commission paid','<p class="quote">'+esc(activity.agent_name)+' · '+money(activity.earned)+'</p>'+
+      dateField(state.today,'Payment date')+must('payment_ref','Payment reference')+'<p>Record a payment already made.</p>','Mark paid');
+  } else {
+    show(action,id,'Edit commission','<p class="quote">'+esc(activity.label)+'</p>'+agentField('Marketer',activity.agent,true)+
+      cash('earned','Commission (KSh)',activity.earned??'','required')+must('reason','Reason for correction'));
+  }
+}
+function employeeForm(action,id) {
+  const invitation=action.endsWith('_invite');
+  const e=invitation?pendingInvites.find(i=>i.ticket===id):state.employees.find(x=>x.id===id);
+  if(!e) throw Error('Refresh Staff & Permissions and try again.');
+  const role=choose('role','Role',[['officer','Loan officer'],['assistant','Office assistant']],e.role);
+  const branch=branchField(e.branch);
+  if(invitation) {
+    const email='<p class="quote">'+esc(e.email)+'</p>';
+    if(action==='delete_invite') show(action,id,'Delete invitation',email+'<p>The invitation link will stop working.</p>','Delete invitation');
+    else show(action,id,'Edit invitation',email+must('name','Employee name',e.name)+role+branch);
+    return;
+  }
+  const groups=state.groups.filter(g=>g.officer===id);
+  const replacements=setup.officers.filter(o=>o.id!==id&&o.branch===e.branch).map(o=>[o.id,o.name]);
+  const handover=groups.length?'<p>'+groups.length+' assigned groups · '+esc(groups.map(g=>g.name).join(', '))+'</p>'+
+    choose('replacement','Group handover',[['unassigned','Leave unassigned'],...replacements],'',''):'';
+  if(action==='delete_staff') {
+    show(action,id,'Delete employee','<p class="quote">'+esc(e.name)+'</p><p>Remove access and keep the employee’s transaction history.</p>'+handover,'Delete employee');
+  } else {
+    const allowed=flag=>e.permissions[flag]??(['record_savings','record_repayments','submit_orders'].includes(flag));
+    show(action,id,'Edit employee',must('name','Full name',e.name)+opt('phone','Phone',e.phone,'tel')+(e.role==='admin'?'':
+      pair(role,branch)+choose('active','Status',[['true','Active'],['false','Access stopped']],String(e.active))+
+      '<div id="handover">'+handover+'</div>'+heading('Permissions')+
+      Object.entries(permissions).map(([key,label])=>tick(key,label,allowed(key))).join('')));
+    if(e.role==='admin') return;
+    form.onchange=()=>{
+      const needsHandover=form.elements.role.value!=='officer'||form.elements.branch.value!==e.branch||form.elements.active.value==='false';
+      $('handover').hidden=!needsHandover;
+      if(form.elements.replacement) form.elements.replacement.required=needsHandover;
+    };
+    form.onchange();
+  }
+  if(action==='delete_staff'&&form.elements.replacement) form.elements.replacement.required=true;
+  collect=data=>{
+    if(data.replacement==='unassigned') data.replacement='';
+    if(action==='employee') {
+      data.permissions={};
+      for(const key in permissions) {data.permissions[key]=Boolean(data[key]);delete data[key]}
+    }
+  };
+}
+
 async function administration() {
   const request=++version;
   const [people,invitations]=await Promise.all([list('staff'),desk('invitations')]);
   if(request!==version) return;
-  screen.innerHTML='<div class="row"><h1>Staff & Permissions</h1><div class="actions">'+btn('staff','Link existing login')+btn('invite','Add employee','','primary')+'</div></div>'+
+  pendingInvites=invitations;
+  screen.innerHTML='<div class="row"><h1>Staff & Permissions</h1><div class="actions">'+btn('page','Marketers / Agents','marketing')+btn('staff','Link existing login')+btn('invite','Add employee','','primary')+'</div></div>'+
     block('Staff',table([col('Name',r=>'<strong>'+esc(r.name)+'</strong>'+small(esc(r.phone||''))),col('Email',r=>esc(r.email)),col('Role',r=>badge(roles[r.role],r.role==='admin'?'blue':'grey')),col('Branch',r=>esc(r.branch_name||'All')),col('Groups',r=>r.role==='officer'?r.groups||'<span class="warning">None assigned</span>':'—','num'),
-      col('Status',r=>r.active?badge('Active','green'):badge('Access stopped','red')),col('',r=>btn('employee',r.role==='admin'?'Edit':'Edit and permissions',r.id))],people.rows))+
-    (invitations.length?panel('Pending invitations',invitations.map(i=>line(esc(i.name),esc(i.email)+' · '+roles[i.role]+' · Expires '+dateLabel(i.expires_at),btn('copy','Copy invitation link',i.ticket))).join('')):'')+
+      col('Status',r=>r.active?badge('Active','green'):badge('Access stopped','red')),col('',r=>acts(btn('employee',r.role==='admin'?'Edit':'Edit and permissions',r.id),r.role==='admin'?'':btn('delete_staff','Delete employee',r.id)))],people.rows))+
+    (invitations.length?panel('Pending invitations',invitations.map(i=>line(esc(i.name),esc(i.email)+' · '+roles[i.role]+' · Expires '+dateLabel(i.expires_at),acts(btn('copy','Copy invitation link',i.ticket),btn('edit_invite','Edit invitation',i.ticket),btn('delete_invite','Delete invitation',i.ticket)))).join('')):'')+
     panel('Branches',state.branches.map(b=>line(esc(b.name),'','')).join('')+btn('branch','New branch'))+panel('Existing loans',acts(oldLoanButton(),btn('import','Paste rows from Excel or staff')));
 }
 function view(title,html) {
@@ -827,6 +960,8 @@ async function memberAction(action,id,row) {
 
 async function openForm(action,id) {
   const row=id&&Array.isArray(sectionData)?sectionData.find(r=>r.id===id)||{}:{};
+  if(marketingActions.includes(action)) return marketingForm(action,id);
+  if(staffActions.includes(action)||action==='employee') return employeeForm(action,id);
   if(['transfer','exit_member','delete_group','delete_member'].includes(action)) return memberAction(action,id,row);
   if(action==='group') {
     const g=state.groups.find(x=>x.id===id)||{};
@@ -839,7 +974,7 @@ async function openForm(action,id) {
       pair(opt('chairman_name','Chairman name',g.chairman_name),opt('chairman_phone','Chairman phone',g.chairman_phone,'tel'))+
       pair(opt('secretary_name','Secretary name',g.secretary_name),opt('secretary_phone','Secretary phone',g.secretary_phone,'tel'))+
       pair(opt('treasurer_name','Treasurer name',g.treasurer_name),opt('treasurer_phone','Treasurer phone',g.treasurer_phone,'tel'))+
-      choose('officer','Assigned loan officer',officers,g.officer,'')+
+      choose('officer','Assigned loan officer',officers,g.officer,'')+(id?'':referral('Recruited by'))+
       (id?choose('active','Status',[['true','Active'],['false','Inactive']],String(g.active)):''));
     if(!id) form.onchange=e=>{
       if(e.target.name!=='branch') return;
@@ -857,7 +992,7 @@ async function openForm(action,id) {
       cash('income','Income estimate (KSh)',c.income)+
       heading('Group')+pair(!id||admin()?choose('team','Group',groupOptions(),c.team):'',opt('reference','Member number',c.reference,'text','placeholder="Created if left blank"'))+
       pair(opt('registered_on','Date of registration',c.registered_on||(id?'':state.today),'date','max="'+state.today+'"'),id?choose('active','Status',[['true','Active'],['false','Inactive']],String(c.active)):'')+
-      '<div id="guarantorFields">'+heading('Guarantors')+'<div id="rows"></div><button type="button" class="secondary" id="add">Add second guarantor</button></div>'+
+      (id?'':referral('Recruited by'))+'<div id="guarantorFields">'+heading('Guarantors')+'<div id="rows"></div><button type="button" class="secondary" id="add">Add second guarantor</button></div>'+
       (id?'':heading('Registration')+(admin()?tick('existing','Existing member with an old loan (registration already paid)'):'')+
         (fee?'<div id="registrationPayment">'+tick('received',money(fee)+' registration fee received',false,'required')+'</div>':'')),id?'Save':'Register member');
     form.oninput=e=>{
@@ -964,17 +1099,7 @@ async function openForm(action,id) {
       pair(rate('fee_rate','Processing fee (%)',r.fee_rate),must('registration_fee','Registration fee (KSh)',r.registration_fee,'number','min="0" step="0.01"'))+
       pair(must('min_saving','Minimum meeting saving (KSh)',r.min_saving,'number','min="0" step="0.01"'),must('max_loans','Active loans per member',r.max_loans,'number','min="1" max="20" step="1"'))+
       must('max_weeks','Maximum loan term (weeks)',r.max_weeks,'number','min="1" max="156" step="1"'));
-  } else if(action==='employee') {
-    const e=state.employees.find(x=>x.id===id);
-    const allowed=flag=>e.permissions[flag]??(['record_savings','record_repayments'].includes(flag)||flag==='submit_orders'&&['assistant','officer'].includes(e.role));
-    show(action,id,'Edit employee',must('name','Full name',e.name)+opt('phone','Phone',e.phone,'tel')+(e.role==='admin'?'':
-      pair(choose('role','Role',[['officer','Loan officer'],['assistant','Office assistant']],e.role),branchField(e.branch))+
-      choose('active','Status',[['true','Active'],['false','Access stopped']],String(e.active))+heading('Permissions')+
-      Object.entries(permissions).map(([key,label])=>tick(key,label,allowed(key))).join('')));
-    collect=data=>{
-      data.permissions={};
-      for(const key in permissions) {data.permissions[key]=Boolean(data[key]);delete data[key]}
-    };
+
   } else if(action==='entry') {
     const loans=profile.loans.filter(l=>l.balance>0);
     show(action,'','Record payment and savings',`<p class="quote">Savings ${money(profile.savings)} · Excess credit ${money(profile.excess)}</p>`+
@@ -1042,6 +1167,7 @@ async function orderForm(action,id) {
   show(action,id||'',pending?'Edit loan application':'Sold Items Loan Form',heads+
     '<div id="applicant"></div>'+dateField(d.date,'Application date')+(stock?heading('Items')+'<div id="rows"></div><button type="button" class="secondary" id="add">Add another item</button>':pair(must('item','Item',d.item),must('price','Principal amount (KSh)',d.price,'number','min="0.01" step="0.01"')))+
     pair(must('purpose','Loan purpose',d.purpose),opt('landmark','Nearest landmark',d.landmark))+
+    referral('Promoted by',d.agent)+
     heading('Loan terms')+loanTerm(d.weeks)+
     '<div id="quote" class="quote"></div>'+opt('signature','Applicant sign (name or initials)',d.signature)+area('note','Notes',d.note),pending?'Save changes':'Submit for approval');
   const host=$('rows');
@@ -1539,7 +1665,7 @@ form.onsubmit=async event=>{
       data.rows=batch;
     }
     if(officeActions.includes(action)) await rpc('pv_work',{operation:action,data,token});
-    else if(action==='import'||['transfer','exit_member','delete_group','delete_member','client','group','order','loan','entry','charge','approve','reject','allocate'].includes(action)) {
+    else if(action==='import'||[...marketingActions,...staffActions,'employee','transfer','exit_member','delete_group','delete_member','client','group','order','loan','entry','charge','approve','reject','allocate'].includes(action)) {
       const method=action==='import'?'pv_action':'pv_save';
       const args=action==='import'?{action,payload:data,token}:{operation:operationNames[action]||action,data,token};
       const label=$('title').textContent+' · '+(data.name||data.item||profile?.client.name||dateLabel(state.today));
@@ -1618,7 +1744,7 @@ document.addEventListener('click',async event=>{
       await openSection();
     } else if(action==='pageto') {
       filter().page=Number(id);
-      await loadTable();
+      await (page==='marketing'?marketingPage():loadTable());
     } else if(action==='export') await exportSheet();
     else if(action==='deposit_import') importDeposits();
     else if(action==='download') await (page==='accounting'?toExcel('Accounting',sectionData):exportTable(page,filter()));
